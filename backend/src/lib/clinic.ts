@@ -13,7 +13,7 @@ export const DEFAULT_CLINIC = {
   fullAddress: "Abéché, Tchad, Kamina I Avenue Maréchal IDRISS DEBY ITNO",
   phones: "+235 93 93 86 51 – 63 01 94 22",
   phoneLabel: "Tel : +235 93 93 86 51 – 63 01 94 22",
-  email: "cabinetmedicalalwatan@gmail.com",
+  email: "clinique.moderne.alwatan@gmail.com",
   nif: "",
   rc: "",
   printFooter: "",
@@ -37,6 +37,9 @@ function normalizeClinic(row: Partial<ClinicInfoData> | null | undefined): Clini
     DEFAULT_CLINIC.fullAddress;
   const phoneLabel =
     String(row?.phoneLabel ?? "").trim() || `Tel : ${phones}` || DEFAULT_CLINIC.phoneLabel;
+  const email = String(row?.email ?? DEFAULT_CLINIC.email).trim();
+  const normalizedEmail =
+    email === "cabinetmedicalalwatan@gmail.com" ? DEFAULT_CLINIC.email : email || DEFAULT_CLINIC.email;
 
   return {
     nameFr: String(row?.nameFr ?? DEFAULT_CLINIC.nameFr).trim() || DEFAULT_CLINIC.nameFr,
@@ -48,7 +51,7 @@ function normalizeClinic(row: Partial<ClinicInfoData> | null | undefined): Clini
     fullAddress,
     phones,
     phoneLabel,
-    email: String(row?.email ?? DEFAULT_CLINIC.email).trim() || DEFAULT_CLINIC.email,
+    email: normalizedEmail,
     nif: String(row?.nif ?? "").trim(),
     rc: String(row?.rc ?? "").trim(),
     printFooter: String(row?.printFooter ?? "").trim(),

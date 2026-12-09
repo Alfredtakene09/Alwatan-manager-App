@@ -12,7 +12,7 @@ export const DEFAULT_CLINIC = {
   fullAddress: 'Abéché, Tchad, Kamina I Avenue Maréchal IDRISS DEBY ITNO',
   phones: '+235 93 93 86 51 – 63 01 94 22',
   phoneLabel: 'Tel : +235 93 93 86 51 – 63 01 94 22',
-  email: 'cabinetmedicalalwatan@gmail.com',
+  email: 'clinique.moderne.alwatan@gmail.com',
   nif: '',
   rc: '',
   printFooter: '',
@@ -43,6 +43,9 @@ export function applyClinicInfo(raw: Partial<ClinicInfo> | null | undefined) {
     DEFAULT_CLINIC.fullAddress
   const phoneLabel =
     String(raw.phoneLabel ?? '').trim() || `Tel : ${phones}` || DEFAULT_CLINIC.phoneLabel
+  const email = String(raw.email ?? CLINIC.email).trim()
+  const normalizedEmail =
+    email === 'cabinetmedicalalwatan@gmail.com' ? DEFAULT_CLINIC.email : email || DEFAULT_CLINIC.email
 
   Object.assign(CLINIC, {
     nameFr: String(raw.nameFr ?? CLINIC.nameFr).trim() || DEFAULT_CLINIC.nameFr,
@@ -54,7 +57,7 @@ export function applyClinicInfo(raw: Partial<ClinicInfo> | null | undefined) {
     fullAddress,
     phones,
     phoneLabel,
-    email: String(raw.email ?? CLINIC.email).trim() || DEFAULT_CLINIC.email,
+    email: normalizedEmail,
     nif: String(raw.nif ?? '').trim(),
     rc: String(raw.rc ?? '').trim(),
     printFooter: String(raw.printFooter ?? '').trim(),
