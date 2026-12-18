@@ -6,6 +6,7 @@ import { fullName, formatFcfa, isDirectionOrGestionnaire } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth'
 import { useUiActionVisibility } from '@/composables/useUiActionVisibility'
 import { sortPatientsNewestFirst } from '@/lib/patient-sort'
+import { canonicalReceptionServiceName } from '@/lib/reception-patient-list'
 import { useAppI18n } from '@/i18n/useAppI18n'
 import '@/assets/simple-table.css'
 
@@ -17,6 +18,7 @@ export type ConsultationPaymentInfo = {
   paidAmountFcfa: number
   remainingFcfa: number
   payable: boolean
+  paidAt?: string | null
 }
 
 export type PatientRow = {
@@ -58,6 +60,8 @@ const props = withDefaults(
     serviceOptions?: string[]
     /** Service actuellement filtré ('' = tous). */
     serviceFilter?: string
+    /** Désactive le filtre service quand la recherche inclut tous les services. */
+    serviceFilterDisabled?: boolean
   }>(),
   {
     showToggleActive: true,
@@ -67,6 +71,7 @@ const props = withDefaults(
     printingPatientId: null,
     serviceOptions: () => [],
     serviceFilter: '',
+    serviceFilterDisabled: false,
   },
 )
 
@@ -105,19 +110,27 @@ const serviceMenuOpen = ref(false)
 const serviceHeaderRef = ref<HTMLElement | null>(null)
 
 const serviceChoices = computed(() => {
-  const fromProps = props.serviceOptions.map((name) => name.trim()).filter(Boolean)
+  const fromProps = props.serviceOptions
+    .map(canonicalReceptionServiceName)
+    .filter(Boolean)
   const fromRows = props.patients
     .map((patient) => patient.service?.trim() || '')
     .filter(Boolean)
+    .map(canonicalReceptionServiceName)
   return [...new Set([...fromProps, ...fromRows])].sort((a, b) =>
     a.localeCompare(b, undefined, { sensitivity: 'base' }),
   )
 })
 
-const serviceFilterEnabled = computed(() => serviceChoices.value.length > 0)
+const serviceFilterEnabled = computed(
+  () => !props.serviceFilterDisabled && serviceChoices.value.length > 0,
+)
+const normalizedServiceFilter = computed(() =>
+  canonicalReceptionServiceName(props.serviceFilter ?? ''),
+)
 const activeServiceLabel = computed(() => {
   void localeCode.value
-  const selected = props.serviceFilter?.trim()
+  const selected = normalizedServiceFilter.value
   if (!selected) return uiText('Service')
   return clinicServiceText(selected)
 })
@@ -131,7 +144,7 @@ const rows = computed(() =>
     patient: p,
     code: p.code,
     fullName: fullName(p.firstName, p.lastName),
-    service: p.service?.trim() || '',
+    service: canonicalReceptionServiceName(p.service?.trim() || ''),
     phone: p.phone || '',
     gender: p.gender,
     createdAt: formatDate(p.lastRegisteredAt ?? p.createdAt),
@@ -307,9 +320,9 @@ onUnmounted(() => {
                       :key="service"
                       type="button"
                       class="st-service-filter__option"
-                      :class="{ 'st-service-filter__option--active': serviceFilter === service }"
+                      :class="{ 'st-service-filter__option--active': normalizedServiceFilter === service }"
                       role="option"
-                      :aria-selected="serviceFilter === service"
+                      :aria-selected="normalizedServiceFilter === service"
                       @click="selectService(service)"
                     >
                       {{ serviceLabel(service) }}
@@ -346,9 +359,9 @@ onUnmounted(() => {
                   v-if="row.service && serviceFilterEnabled"
                   type="button"
                   class="st-service-cell"
-                  :class="{ 'st-service-cell--active': serviceFilter === row.service }"
+                  :class="{ 'st-service-cell--active': normalizedServiceFilter === row.service }"
                   :title="uiText('Filtrer par ce service')"
-                  @click="selectService(serviceFilter === row.service ? '' : row.service)"
+                  @click="selectService(normalizedServiceFilter === row.service ? '' : row.service)"
                 >
                   {{ serviceLabel(row.service) }}
                 </button>

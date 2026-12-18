@@ -1,7 +1,40 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { SalaryAdvanceStatus } from "@prisma/client";
-import { advanceDeductibleBefore, advancesDeductibleForPayrollWhere } from "./salary-advances.js";
+import {
+  advanceDeductibleBefore,
+  advancesDeductibleForPayrollWhere,
+  canEditSalaryAdvance,
+} from "./salary-advances.js";
+
+describe("modification des avances", () => {
+  it("autorise uniquement une avance en attente dont rien n'a été déduit", () => {
+    assert.equal(
+      canEditSalaryAdvance({
+        status: SalaryAdvanceStatus.PENDING,
+        amountFcfa: 50_000,
+        remainingFcfa: 50_000,
+      }),
+      true,
+    );
+    assert.equal(
+      canEditSalaryAdvance({
+        status: SalaryAdvanceStatus.PENDING,
+        amountFcfa: 50_000,
+        remainingFcfa: 25_000,
+      }),
+      false,
+    );
+    assert.equal(
+      canEditSalaryAdvance({
+        status: SalaryAdvanceStatus.DEDUCTED,
+        amountFcfa: 50_000,
+        remainingFcfa: 0,
+      }),
+      false,
+    );
+  });
+});
 
 describe("avances par mois de prise", () => {
   it("une avance d'octobre se retient sur novembre, pas sur septembre ni octobre", () => {

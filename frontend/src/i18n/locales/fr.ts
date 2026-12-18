@@ -473,6 +473,10 @@ export default {
     Examens: 'Examens',
     'Net payé': 'Net payé',
     'Payé le': 'Payé le',
+    'Modifier la date': 'Modifier la date',
+    'Date du paiement': 'Date du paiement',
+    'Date du paiement mise à jour.': 'Date du paiement mise à jour.',
+    'Impossible de modifier la date du paiement.': 'Impossible de modifier la date du paiement.',
     "Détail de l'encaissement": "Détail de l'encaissement",
     'Examens ajoutés — à encaisser': 'Lignes modifiées — à encaisser',
     'Le médecin a modifié ces lignes après le paiement. Seul l\'écart de prix reste à encaisser.':
@@ -491,6 +495,8 @@ export default {
     'Aucun examen payé pour le moment': 'Aucun examen payé pour le moment',
     'Aucun examen payé pour cette période': 'Aucun examen payé pour cette période',
     'Toutes les dates': 'Toutes les dates',
+    'Recherche dans tous les dossiers accessibles — toutes les dates et tous les services':
+      'Recherche dans tous les dossiers accessibles — toutes les dates et tous les services',
     "Type d'examen": "Type d'examen",
     'Laboratoire, radiologie, échographie et odontologie':
       'Laboratoire, radiologie, échographie et odontologie',
@@ -1400,6 +1406,7 @@ export default {
     'Soir ({start}h – {end}h)': 'Soir ({start}h – {end}h)',
     'Nuit ({start}h – {end}h)': 'Nuit ({start}h – {end}h)',
     Radiologie: 'Radiologie',
+    'Imagerie / Radiologie': 'Imagerie / Radiologie',
     Échographie: 'Échographie',
     Odontologie: 'Odontologie',
     Comptabilités: 'Comptabilités',

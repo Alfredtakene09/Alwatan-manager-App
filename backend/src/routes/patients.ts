@@ -24,6 +24,7 @@ import {
   buildRegistrationReport,
   buildRegistrationSummary,
   operationDoctorShareFcfa,
+  registrationActivityDoctorShares,
 } from "../lib/registration-summary.js";
 import { applyDoctorSharesToVisit } from "../lib/recalculate-employee-compensation.js";
 import { sumExpensesForCashierBetween } from "../lib/cashier-personal-stats.js";
@@ -90,6 +91,7 @@ import {
   receptionistScopeUserId,
 } from "../lib/reception-scope.js";
 import {
+  clinicServiceFilterWhere,
   isKinesitherapieServiceName,
   resolveActiveClinicServiceByName,
   resolveVisitClinicServiceId,
@@ -225,6 +227,12 @@ const consultationVisitInclude = {
       status: { not: InvoiceStatus.CANCELLED },
     },
     orderBy: { createdAt: "desc" as const },
+    include: {
+      payments: {
+        select: { paidAt: true },
+        orderBy: { paidAt: "asc" as const },
+      },
+    },
   },
 };
 
@@ -683,6 +691,7 @@ router.get("/", async (req, res) => {
   const toParam = String(req.query.to ?? "").trim();
   const createdById = String(req.query.createdById ?? "").trim();
   const service = String(req.query.service ?? "").trim();
+  const serviceWhere = service ? clinicServiceFilterWhere(service) : {};
   const doctorId = String(req.query.doctorId ?? "").trim();
   const requestedIds = [
     ...new Set(
@@ -779,7 +788,7 @@ router.get("/", async (req, res) => {
       : {
           ...listScope,
           ...(category ? { category: category as PatientCategory } : {}),
-          ...(service ? { service } : {}),
+          ...serviceWhere,
           ...(andFilters.length > 0 ? { AND: andFilters } : {}),
         },
     include: {
@@ -815,7 +824,7 @@ router.get("/", async (req, res) => {
       },
     },
     orderBy: [{ createdAt: "desc" }, { code: "desc" }],
-    ...(requestedIds.length || createdAtFilter ? {} : { take: othersUntreated ? 500 : 50 }),
+    ...(requestedIds.length || createdAtFilter || terms.length ? {} : { take: othersUntreated ? 500 : 50 }),
   });
 
   const lockedIds = await findPatientIdsDeletionLocked(patients.map((p) => p.id));
@@ -970,6 +979,7 @@ router.get("/reception-stats", requireModule("reception"), async (req, res) => {
   const user = req.user!;
   const createdById = String(req.query.createdById ?? "").trim();
   const service = String(req.query.service ?? "").trim();
+  const serviceWhere = service ? clinicServiceFilterWhere(service) : {};
   const doctorId = String(req.query.doctorId ?? "").trim();
   const startOfToday = new Date();
   startOfToday.setHours(0, 0, 0, 0);
@@ -986,12 +996,12 @@ router.get("/reception-stats", requireModule("reception"), async (req, res) => {
   const patientScope = {
     ...ownScope,
     active: true,
-    ...(service ? { service } : {}),
+    ...serviceWhere,
     ...(doctorPatientWhere ? { AND: [doctorPatientWhere] } : {}),
   };
   const patientCashScope = {
     ...ownScope,
-    ...(service ? { service } : {}),
+    ...serviceWhere,
     ...(doctorPatientWhere ? { AND: [doctorPatientWhere] } : {}),
   };
   const isReceptionist = user.role === UserRole.RECEPTIONNISTE;
@@ -1005,9 +1015,17 @@ router.get("/reception-stats", requireModule("reception"), async (req, res) => {
   };
   const patientCashPeriodScope = patientCashScope;
   const revenueOptions = {
-    ...(service ? { patientService: service } : {}),
     ...(scopedReceptionistId ? { cashierId: scopedReceptionistId } : {}),
-    ...(doctorPatientWhere ? { patientMatch: doctorPatientWhere } : {}),
+    ...(service || doctorPatientWhere
+      ? {
+          patientMatch: {
+            AND: [
+              ...(service ? [serviceWhere] : []),
+              ...(doctorPatientWhere ? [doctorPatientWhere] : []),
+            ],
+          },
+        }
+      : {}),
   };
   // L'admin voit tous les encaissements de la période, sauf s'il filtre un réceptionniste.
   const personalCashScope =
@@ -1039,13 +1057,13 @@ router.get("/reception-stats", requireModule("reception"), async (req, res) => {
             createdAt: createdAtRange,
             ...(doctorPatientWhere ? { patient: doctorPatientWhere } : {}),
             OR: [
-              { patient: { createdById: scopedReceptionistId, ...(service ? { service } : {}) } },
+              { patient: { createdById: scopedReceptionistId, ...serviceWhere } },
               {
                 invoices: {
                   some: {
                     type: InvoiceType.CONSULTATION,
                     issuedById: scopedReceptionistId,
-                    ...(service ? { patient: { service } } : {}),
+                    ...(service ? { patient: serviceWhere } : {}),
                   },
                 },
               },
@@ -1059,7 +1077,7 @@ router.get("/reception-stats", requireModule("reception"), async (req, res) => {
               ? {
                   patient: {
                     AND: [
-                      ...(service ? [{ service }] : []),
+                      ...(service ? [serviceWhere] : []),
                       ...(doctorPatientWhere ? [doctorPatientWhere] : []),
                     ],
                   },
@@ -1089,7 +1107,7 @@ router.get("/reception-stats", requireModule("reception"), async (req, res) => {
       patientWhere: {
         active: true,
         createdAt: createdAtRange,
-        ...(service ? { service } : {}),
+        ...serviceWhere,
         ...(doctorPatientWhere ? { AND: [doctorPatientWhere] } : {}),
       },
       receptionistId: receptionistScopeUserId(user, createdById),
@@ -1114,13 +1132,15 @@ router.get("/reception-stats", requireModule("reception"), async (req, res) => {
     collectedToday.totalFcfa + myExpensesToday.inflowFcfa - myExpensesToday.totalFcfa,
   );
   // Part des médecins cumulée : consultations, puis opérations de la carte Opérations.
+  const operationDoctorShare = await operationDoctorShareFcfa(
+    registeredOperations.flatMap((operation) => (operation.invoiceId ? [operation.invoiceId] : [])),
+  );
+  const activityDoctorShareFcfa = registrationActivityDoctorShares(
+    registration.lines,
+    operationDoctorShare,
+  );
   const doctorShareFcfa =
-    registration.lines
-      .filter((line) => line.group === "consultation")
-      .reduce((sum, line) => sum + line.doctorShareFcfa, 0) +
-    (await operationDoctorShareFcfa(
-      registeredOperations.flatMap((operation) => (operation.invoiceId ? [operation.invoiceId] : [])),
-    ));
+    activityDoctorShareFcfa.consultation + activityDoctorShareFcfa.operation;
   // Recettes : somme encaissée de toutes les prestations des patients.
   const totalCollectedFcfa = Object.values(registration.activityAmountsFcfa).reduce(
     (sum, amount) => sum + amount,
@@ -1154,6 +1174,7 @@ router.get("/reception-stats", requireModule("reception"), async (req, res) => {
     radioPatientIds: registration.activityPatientIds.radio,
     echoPatientIds: registration.activityPatientIds.echo,
     activityAmountsFcfa: registration.activityAmountsFcfa,
+    activityDoctorShareFcfa,
     totalCollectedFcfa,
     clinicShareFcfa,
     visitsToday,
@@ -1178,6 +1199,7 @@ router.get("/registration-summary", requireModule("reception"), async (req, res)
     const user = req.user!;
     const createdById = String(req.query.createdById ?? "").trim();
     const service = String(req.query.service ?? "").trim();
+    const serviceWhere = service ? clinicServiceFilterWhere(service) : {};
     const doctorId = String(req.query.doctorId ?? "").trim();
     const q = String(req.query.q ?? "").trim();
     const fromParam = String(req.query.from ?? "").trim();
@@ -1209,7 +1231,7 @@ router.get("/registration-summary", requireModule("reception"), async (req, res)
     }
     const patientWhere: Prisma.PatientWhereInput = {
       active: true,
-      ...(service ? { service } : {}),
+      ...serviceWhere,
       createdAt: { gte: rangeStart, lt: rangeEndExclusive },
       ...(andFilters.length > 0 ? { AND: andFilters } : {}),
     };

@@ -189,12 +189,11 @@ export function printExternalPatientReceipt(
   const sheets = buildExamSheetsFromBlocks(examsByKind, reductions)
   if (!sheets.length) return false
 
-  const patientCtx = buildPatientContext(normalized)
   const sections = sheets
     .map((sheet) => {
       const meta = normalized.invoicesByKind?.[sheet.kind]
       const html = buildExternalPatientThermalReceiptHtml({
-        ...patientCtx,
+        ...buildPatientContext(normalized, sheet.kind),
         docTitle: EXAM_KIND_LABELS[sheet.kind],
         examLines: sheet.lines.map((line) => ({
           label: line.label,
@@ -245,7 +244,7 @@ export type ExamKindInvoiceMeta = {
   installmentFcfa?: number
 }
 
-function buildPatientContext(item: LabExamPendingItem) {
+function buildPatientContext(item: LabExamPendingItem, kind: ExamKindSlug) {
   const patient = item.visit.patient
   return {
     patientCode: patient.code,
@@ -253,7 +252,7 @@ function buildPatientContext(item: LabExamPendingItem) {
     prescribedBy: item.doctor
       ? `Dr ${fullName(item.doctor.firstName, item.doctor.lastName)}`
       : 'Patient externe — enregistré à la réception',
-    date: item.paidAt ?? item.updatedAt,
+    date: item.paidAtByKind?.[kind] ?? item.paidAt ?? item.updatedAt,
     phone: patient.phone ?? undefined,
     age: patient.age ?? undefined,
     ageUnit: normalizePatientAgeUnit(patient.ageUnit),
@@ -303,7 +302,7 @@ function buildKindInvoiceSection(
       : ''
 
   return buildLabExamThermalReceiptHtml({
-    ...buildPatientContext(normalized),
+    ...buildPatientContext(normalized, kind),
     docTitle: resolveSingleExamInvoiceDocTitle(kind),
     examLines: block.lines.map((line) => ({
       label: line.label,

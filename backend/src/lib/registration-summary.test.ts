@@ -9,6 +9,8 @@ import {
   operationActName,
   operationLineLabel,
   registrationActivityPatientCounts,
+  registrationActivityDoctorShares,
+  registrationExamActivityKey,
   registrationServiceLabel,
   usesCollectedRegistrationRules,
   operationShare,
@@ -463,6 +465,43 @@ describe("cartes d'enregistrement", () => {
   const invoice = (partial: Record<string, unknown>) =>
     partial as Parameters<typeof registrationActivityPatientCounts>[0][number];
 
+  it("regroupe imagerie et radiologie dans le compteur radio", () => {
+    assert.equal(registrationExamActivityKey("Imagerie"), "radio");
+    assert.equal(registrationExamActivityKey("Radiologie"), "radio");
+    assert.equal(registrationExamActivityKey("Imagerie médicale"), "radio");
+  });
+
+  it("répartit les parts médecin par activité pour les cartes filtrées", () => {
+    assert.deepEqual(
+      registrationActivityDoctorShares(
+        [
+          { group: "consultation", serviceName: "Consultations", doctorShareFcfa: 500 },
+          { group: "exam", serviceName: "Laboratoire", doctorShareFcfa: 100 },
+          { group: "other", serviceName: "Radiologie", doctorShareFcfa: 200 },
+          { group: "other", serviceName: "Echographie", doctorShareFcfa: 300 },
+          { group: "hospitalization", serviceName: "Hospitalisation", doctorShareFcfa: 400 },
+        ],
+        600,
+      ),
+      {
+        consultation: 500,
+        operation: 600,
+        exam: 100,
+        hospitalization: 400,
+        radio: 200,
+        echo: 300,
+      },
+    );
+  });
+
+  it("préfère la part des opérations calculée sur la période au cumul global", () => {
+    const shares = registrationActivityDoctorShares(
+      [{ group: "operation", serviceName: "Chirurgie", doctorShareFcfa: 250 }],
+      600,
+    );
+    assert.equal(shares.operation, 250);
+  });
+
   it("compte une facture dans une seule carte et ignore un montant nul", () => {
     const counts = registrationActivityPatientCounts([
       invoice({
@@ -711,6 +750,33 @@ describe("noms des médecins dans le cumul exporté", () => {
       if (line.doctorShareFcfa > 0) assert.ok(line.doctorNames.length > 0, line.service);
     }
     assert.deepEqual(lines[0]?.doctorNames, ["Fatime Saleh"]);
+  });
+
+  it("calcule la part clinique sur les versements réellement encaissés pendant la période", () => {
+    const from = new Date(2026, 9, 20);
+    const to = new Date(2026, 9, 21);
+    const partial = {
+      ...consultation("c4", "p4", doctor("d4", "Awa", "Moussa"), 20_000),
+      payments: [{ amountFcfa: 6_000, paidAt: new Date(2026, 9, 20, 10) }],
+      _count: { payments: 2 },
+    } as Priced;
+
+    const [line] = summarizeRegistrationInvoices([partial], { from, to });
+    assert.equal(line?.amountFcfa, 6_000);
+    assert.equal(line?.doctorShareFcfa, 3_000);
+    assert.equal(line?.clinicShareFcfa, 3_000);
+  });
+
+  it("n'inclut pas les versements antérieurs au filtre de période", () => {
+    const from = new Date(2026, 9, 21);
+    const to = new Date(2026, 9, 22);
+    const previousPayment = {
+      ...consultation("c5", "p5", doctor("d5", "Awa", "Moussa"), 20_000),
+      payments: [],
+      _count: { payments: 1 },
+    } as Priced;
+
+    assert.deepEqual(summarizeRegistrationInvoices([previousPayment], { from, to }), []);
   });
 });
 

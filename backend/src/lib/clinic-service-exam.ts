@@ -6,6 +6,29 @@ import { isOrthoTraumaServiceName } from "./ortho-trauma-service.js";
 /** Services dont les examens restent visibles pour tous les médecins. */
 export const GLOBAL_EXAM_SERVICE_NAMES = ["Laboratoire", "Hospitalisation"] as const;
 
+/** Filtre les anciens dossiers rattachés à « Imagerie » ou « Radiologie » ensemble. */
+export function clinicServiceFilterWhere(serviceName: string): Prisma.PatientWhereInput {
+  const name = serviceName.trim();
+  const normalized = name
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "");
+  if (
+    normalized.includes("imager") ||
+    normalized.includes("radiolog") ||
+    normalized === "radio"
+  ) {
+    return {
+      OR: [
+        { service: { equals: "Imagerie", mode: "insensitive" } },
+        { service: { equals: "Radiologie", mode: "insensitive" } },
+        { service: { equals: "Radio", mode: "insensitive" } },
+      ],
+    };
+  }
+  return { service: name };
+}
+
 export type ClinicServiceRef = {
   id: string;
   name: string;

@@ -9,6 +9,7 @@ import {
   getCatalogForKind,
   getSpecialtyServiceName,
   groupExamsByCategory,
+  isImagingExamCategory,
   loadExamCatalog,
   type CatalogExam,
   type ExamKindSlug,
@@ -217,6 +218,18 @@ function textMatchesQuery(text: string, q: string) {
 function examMatchesQuery(exam: CatalogExam, q: string) {
   if (!q) return true
   if (textMatchesQuery(exam.label, q) || textMatchesQuery(exam.category, q)) {
+    return true
+  }
+  const normalizedQuery = q.normalize('NFD').replace(/\p{M}/gu, '')
+  if (
+    props.kind === 'radio' &&
+    isImagingExamCategory(exam.category) &&
+    ['imager', 'radiolog', 'radio'].some(
+      (alias) =>
+        normalizedQuery.length >= 3 &&
+        (alias.startsWith(normalizedQuery) || normalizedQuery.startsWith(alias)),
+    )
+  ) {
     return true
   }
   const groups = checkGroupsForExam(exam)

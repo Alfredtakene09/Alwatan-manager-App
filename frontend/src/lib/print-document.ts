@@ -968,6 +968,17 @@ export const CLINIC_PRINT_STYLES = `
     font-size: 9px;
     font-weight: 400;
   }
+  body.print-thermal .thermal-receipt__note--kine {
+    font-weight: 600;
+    line-height: 1.35;
+    text-align: center;
+  }
+  body.print-thermal .thermal-receipt__note--kine span {
+    display: block;
+  }
+  body.print-thermal .thermal-receipt__note--kine [dir="rtl"] {
+    font-family: Arial, 'Noto Naskh Arabic', Tahoma, sans-serif;
+  }
   body.print-thermal .thermal-receipt__fields {
     margin: 3px 0;
   }
@@ -2110,6 +2121,7 @@ export type ConsultationReceiptData = {
   gender?: string | null
   phone?: string | null
   processedBy?: string
+  isKinesitherapie?: boolean
 }
 
 function patientAgeLabel(age?: number | null, ageUnit?: PatientAgeUnit | null) {
@@ -2197,6 +2209,12 @@ export function buildConsultationReceiptHtml(data: ConsultationReceiptData): str
     ...(reductionFcfa > 0 ? [thermalLocaleMetaRow('Réduction', `- ${formatFcfaPrint(reductionFcfa)}`)] : []),
     thermalLocaleMetaRow('Net payé', formatFcfaPrint(netFcfa)),
   ].join('')
+  const kineNonRefundableNote = data.isKinesitherapie
+    ? `<p class="thermal-receipt__note thermal-receipt__note--kine">
+        <span dir="ltr" lang="fr">Le montant indiqué sur ce reçu n’est pas remboursable si le patient arrête les séances prévues avant leur terme.</span>
+        <span dir="rtl" lang="ar">المبلغ المذكور في هذا الإيصال غير قابل للاسترداد إذا أوقف المريض الجلسات قبل إتمامها.</span>
+      </p>`
+    : ''
 
   return `
 <div class="${thermalTicketRootClass('thermal-receipt--reception')}"${thermalTicketDirAttrs()}>
@@ -2213,6 +2231,7 @@ export function buildConsultationReceiptHtml(data: ConsultationReceiptData): str
   </div>
 
   <hr class="thermal-receipt__rule" />
+  ${kineNonRefundableNote}
   ${thermalThanksHtml()}
 </div>`
 }

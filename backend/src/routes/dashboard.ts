@@ -32,6 +32,7 @@ import {
 } from "../lib/gestionnaire-dashboard-stats.js";
 import { countLowStockProducts, listPharmacyStockAlerts } from "../lib/pharmacy-alerts.js";
 import { computePharmacyProfit } from "../lib/pharmacy-profit.js";
+import { pharmacyPeriodTotals } from "../lib/pharmacy-sale-totals.js";
 import { requireAuth, requireModule } from "../middleware/auth.js";
 import { patientsWhoReceivedExamsWhere } from "../lib/patient-exam-stats.js";
 import {
@@ -514,10 +515,14 @@ router.get("/pharmacie", requireModule("pharmacie"), async (req, res) => {
   const returnsGrossFcfa = periodReturnsAgg._sum.grossRefundFcfa ?? 0;
   const returnsNetFcfa = periodReturnsAgg._sum.netRefundFcfa ?? 0;
   const returnsQuantity = periodReturnsAgg._sum.quantity ?? 0;
-  // Un retour retire l'argent du produit de la somme encaissée (et du brut correspondant).
-  grossTotalFcfa = Math.max(0, grossTotalFcfa - returnsGrossFcfa);
-  netTotalFcfa = Math.max(0, netTotalFcfa - returnsNetFcfa);
-  const reductionFcfa = Math.max(0, grossTotalFcfa - netTotalFcfa);
+  // Les remboursements de ventes antérieures peuvent dépasser les ventes de la période.
+  const periodTotals = pharmacyPeriodTotals(
+    { grossTotalFcfa, netTotalFcfa },
+    { grossRefundFcfa: returnsGrossFcfa, netRefundFcfa: returnsNetFcfa },
+  );
+  grossTotalFcfa = periodTotals.grossTotalFcfa;
+  netTotalFcfa = periodTotals.netTotalFcfa;
+  const reductionFcfa = periodTotals.reductionFcfa;
   const salesSummary = {
     from: toIsoDay(summaryFrom),
     to: toIsoDay(summaryToStart),

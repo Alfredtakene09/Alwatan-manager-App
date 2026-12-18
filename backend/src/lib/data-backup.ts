@@ -60,6 +60,10 @@ export function getBackupRoot(projectRoot = getProjectRoot()): string {
   return process.env.BACKUP_DIR?.trim() || path.join(projectRoot, "backups");
 }
 
+export function getUsbBackupRoot(): string {
+  return process.env.BACKUP_USB_DIR?.trim() || "D:\\Sauvegarde auto App alwatan";
+}
+
 function stampNow(): string {
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, "0");
@@ -309,6 +313,37 @@ export async function runDataBackup(options?: {
     };
 
     await writeManifest(backupRoot, manifest);
+
+    const usbBackupRoot = getUsbBackupRoot();
+    try {
+      const usbPostgresDir = path.join(usbBackupRoot, "postgres");
+      await fs.mkdir(usbPostgresDir, { recursive: true });
+      await fs.copyFile(sqlPath, path.join(usbPostgresDir, sqlName));
+
+      if (uploadsRel) {
+        const usbUploadsDir = path.join(usbBackupRoot, "uploads");
+        await fs.mkdir(usbUploadsDir, { recursive: true });
+        await fs.copyFile(uploadsZip, path.join(usbUploadsDir, path.basename(uploadsZip)));
+      }
+
+      const usbManifestsDir = path.join(usbBackupRoot, "manifests");
+      await fs.mkdir(usbManifestsDir, { recursive: true });
+      await fs.copyFile(
+        path.join(backupRoot, "manifests", `${id}.json`),
+        path.join(usbManifestsDir, `${id}.json`),
+      );
+
+      await pruneOld(usbPostgresDir, /^alwatan-.*\.sql$/i, keepDays);
+      await pruneOld(path.join(usbBackupRoot, "uploads"), /^uploads-.*\.zip$/i, keepDays);
+      await pruneOld(usbManifestsDir, /^alwatan-.*\.json$/i, keepDays);
+      console.log(`[backup] copie USB OK → ${usbBackupRoot}`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.warn(
+        `[backup] copie USB impossible (${usbBackupRoot}) : ${message}. La sauvegarde du projet est conservée.`,
+      );
+    }
+
     await pruneOld(postgresDir, /^alwatan-.*\.sql$/i, keepDays);
     await pruneOld(uploadsBackupDir, /^uploads-.*\.zip$/i, keepDays);
     await pruneOld(path.join(backupRoot, "manifests"), /^alwatan-.*\.json$/i, keepDays);

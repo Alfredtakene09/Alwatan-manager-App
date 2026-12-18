@@ -35,10 +35,27 @@ describe("mapCombinedExamPayment", () => {
 
   it("garde une facture unique telle quelle", () => {
     const payment = mapCombinedExamPayment([
-      invoice("FAC-003168", 10_000, 10_000, InvoiceStatus.PAID, 21),
+      {
+        ...invoice("FAC-003168", 10_000, 10_000, InvoiceStatus.PAID, 21),
+        paidAt: new Date("2026-10-13T10:15:00.000Z"),
+      },
     ]);
     assert.equal(payment?.amountFcfa, 10_000);
     assert.equal(payment?.invoiceNumber, "FAC-003168");
+    assert.equal(payment?.paidAt, "2026-10-13T10:15:00.000Z");
+  });
+
+  it("uses the latest installment date, including an edited payment date", () => {
+    const payment = mapCombinedExamPayment([
+      {
+        ...invoice("FAC-003169", 10_000, 10_000, InvoiceStatus.PAID, 22),
+        payments: [
+          { paidAt: new Date("2026-10-12T08:30:00.000Z") },
+          { paidAt: new Date("2026-10-13T09:45:00.000Z") },
+        ],
+      },
+    ]);
+    assert.equal(payment?.paidAt, "2026-10-13T09:45:00.000Z");
   });
 
   it("ignore les factures annulées", () => {

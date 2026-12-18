@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Banknote, BedDouble, Eye, AlertCircle, Printer, Trash2 } from '@lucide/vue'
+import { Banknote, BedDouble, Eye, AlertCircle, Printer, Trash2, Pencil } from '@lucide/vue'
 import { formatFcfa, fullName } from '@/lib/roles'
 import { sortByCreatedAtNewestFirst } from '@/lib/patient-sort'
 import { examLinesSectionOrNameList, type LabExamPendingItem } from '@/lib/lab-exam-pending'
@@ -29,6 +29,7 @@ const emit = defineEmits<{
   print: [id: string]
   reclaim: [id: string]
   view: [id: string]
+  editDate: [id: string]
   hospitalize: [visitId: string]
   delete: [id: string]
 }>()
@@ -225,6 +226,15 @@ function onPrint(row: TableRow) {
               </td>
               <td class="simple-table__actions">
                 <div v-if="isPaidMode" class="st-actions">
+                  <button
+                    type="button"
+                    class="st-btn"
+                    :title="uiText('Modifier la date')"
+                    :aria-label="uiText('Modifier la date')"
+                    @click="emit('editDate', row.id)"
+                  >
+                    <Pencil :size="15" />
+                  </button>
                   <button
                     type="button"
                     class="st-btn st-btn--soft"

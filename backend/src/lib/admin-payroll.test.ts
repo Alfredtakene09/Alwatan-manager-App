@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { DoctorCompensationType } from "@prisma/client";
+import { DoctorCompensationType, PayrollStatus } from "@prisma/client";
 import {
   listEligiblePayrollEmployees,
   parseYearMonth,
   payrollEligibleEmployeeWhere,
   payrollMonthRangeWhere,
+  payrollRowVisibleForPeriod,
 } from "./admin-payroll.js";
 
 describe("listEligiblePayrollEmployees", () => {
@@ -16,6 +17,7 @@ describe("listEligiblePayrollEmployees", () => {
         firstName: "Actif",
         lastName: "User",
         updatedAt: new Date(),
+        createdAt: new Date(),
         isMedecin: false,
         doctorCompensationType: DoctorCompensationType.FIXED_SALARY,
         fixedSalaryFcfa: 100_000,
@@ -26,6 +28,7 @@ describe("listEligiblePayrollEmployees", () => {
         firstName: "Inactif",
         lastName: "Compte",
         updatedAt: new Date(),
+        createdAt: new Date(),
         isMedecin: false,
         doctorCompensationType: DoctorCompensationType.FIXED_SALARY,
         fixedSalaryFcfa: 200_000,
@@ -36,6 +39,7 @@ describe("listEligiblePayrollEmployees", () => {
         firstName: "Sans",
         lastName: "Compte",
         updatedAt: new Date(),
+        createdAt: new Date(),
         isMedecin: false,
         doctorCompensationType: DoctorCompensationType.FIXED_SALARY,
         fixedSalaryFcfa: 150_000,
@@ -56,6 +60,7 @@ describe("listEligiblePayrollEmployees", () => {
   it("ne compte que les salaires fixes positifs des fiches éligibles", () => {
     const employee = {
       updatedAt: new Date(),
+      createdAt: new Date(),
       isMedecin: false,
       doctorCompensationType: DoctorCompensationType.FIXED_SALARY,
       user: null,
@@ -72,6 +77,26 @@ describe("listEligiblePayrollEmployees", () => {
       active: true,
       OR: [{ user: { is: null } }, { user: { is: { active: true } } }],
     });
+  });
+
+  it("n'inclut un employé qu'à partir du mois de son inscription", () => {
+    const employee = {
+      firstName: "Nouvel",
+      lastName: "Employe",
+      updatedAt: new Date(),
+      createdAt: new Date(2026, 10, 18),
+      isMedecin: false,
+      doctorCompensationType: DoctorCompensationType.FIXED_SALARY,
+      fixedSalaryFcfa: 200_000,
+      user: null,
+    };
+    const octoberEnd = new Date(2026, 10, 1);
+    const novemberEnd = new Date(2026, 11, 1);
+
+    assert.deepEqual(listEligiblePayrollEmployees([{ ...employee, id: "new" }], octoberEnd), []);
+    assert.deepEqual(listEligiblePayrollEmployees([{ ...employee, id: "new" }], novemberEnd), [
+      { employeeId: "new", grossFcfa: 200_000 },
+    ]);
   });
 });
 
@@ -97,5 +122,13 @@ describe("historique par mois de paie", () => {
       payrollMonthRangeWhere({ year: 2026, month: 10 }, { year: 2026, month: 8 }),
       payrollMonthRangeWhere({ year: 2026, month: 8 }, { year: 2026, month: 10 }),
     );
+  });
+
+  it("masque les paies non payées avant l'inscription, sans masquer les paies déjà payées", () => {
+    const createdAt = new Date(2026, 10, 18);
+
+    assert.equal(payrollRowVisibleForPeriod(PayrollStatus.PENDING, createdAt, 2026, 10), false);
+    assert.equal(payrollRowVisibleForPeriod(PayrollStatus.PENDING, createdAt, 2026, 11), true);
+    assert.equal(payrollRowVisibleForPeriod(PayrollStatus.PAID, createdAt, 2026, 10), true);
   });
 });

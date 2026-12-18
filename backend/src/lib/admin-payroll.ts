@@ -43,6 +43,15 @@ export function payrollPeriodBounds(year: number, month: number) {
   return { start, end };
 }
 
+export function payrollRowVisibleForPeriod(
+  status: PayrollStatus,
+  employeeCreatedAt: Date,
+  year: number,
+  month: number,
+) {
+  return status === PayrollStatus.PAID || employeeCreatedAt < payrollPeriodBounds(year, month).end;
+}
+
 /**
  * Employés dont le salaire compte dans la masse / la paie du mois :
  * fiche active, et compte application actif s’il existe (compte désactivé = hors masse).
@@ -80,6 +89,7 @@ const payrollEmployeeSelect = {
   firstName: true,
   lastName: true,
   updatedAt: true,
+  createdAt: true,
   isMedecin: true,
   doctorCompensationType: true,
   fixedSalaryFcfa: true,
@@ -88,8 +98,13 @@ const payrollEmployeeSelect = {
 
 export function listEligiblePayrollEmployees(
   employees: Prisma.EmployeeGetPayload<{ select: typeof payrollEmployeeSelect }>[],
+  registeredBefore?: Date,
 ) {
-  return dedupeEmployeesForSelection(employees)
+  const registeredEmployees = registeredBefore
+    ? employees.filter((employee) => employee.createdAt < registeredBefore)
+    : employees;
+
+  return dedupeEmployeesForSelection(registeredEmployees)
     .filter((employee) => !employee.user || employee.user.active)
     .map((employee) => ({
       employeeId: employee.id,
@@ -106,11 +121,11 @@ export async function ensurePayrollForMonth(year: number, month: number) {
     select: payrollEmployeeSelect,
   });
 
-  const eligible = listEligiblePayrollEmployees(employees);
+  const { end } = payrollPeriodBounds(year, month);
+  const eligible = listEligiblePayrollEmployees(employees, end);
 
   if (!eligible.length) return { created: 0, total: 0, eligibleIds: new Set<string>() };
 
-  const { end } = payrollPeriodBounds(year, month);
   const isLate = Date.now() >= end.getTime();
 
   await prisma.$transaction(
@@ -176,10 +191,14 @@ export async function sumCurrentFichePayrollMass() {
 }
 
 export async function getPayrollPeriodSummaries() {
-  const rows = await prisma.employeePayroll.groupBy({
-    by: ["year", "month", "status"],
+  const rows = await prisma.employeePayroll.findMany({
     where: payrollCountedWhere,
-    _count: { _all: true },
+    select: {
+      year: true,
+      month: true,
+      status: true,
+      employee: { select: { createdAt: true } },
+    },
   });
 
   const byPeriod = new Map<
@@ -188,6 +207,9 @@ export async function getPayrollPeriodSummaries() {
   >();
 
   for (const row of rows) {
+    if (!payrollRowVisibleForPeriod(row.status, row.employee.createdAt, row.year, row.month)) {
+      continue;
+    }
     const key = `${row.year}-${row.month}`;
     const entry = byPeriod.get(key) ?? {
       year: row.year,
@@ -196,11 +218,11 @@ export async function getPayrollPeriodSummaries() {
       paid: 0,
       unpaid: 0,
     };
-    entry.total += row._count._all;
+    entry.total += 1;
     if (row.status === PayrollStatus.PAID) {
-      entry.paid += row._count._all;
+      entry.paid += 1;
     } else {
-      entry.unpaid += row._count._all;
+      entry.unpaid += 1;
     }
     byPeriod.set(key, entry);
   }
@@ -211,12 +233,22 @@ export async function getPayrollPeriodSummaries() {
 }
 
 export async function fetchPayrollRowsForMonth(year: number, month: number) {
+  const employees = await prisma.employee.findMany({
+    where: payrollEligibleEmployeeWhere,
+    select: payrollEmployeeSelect,
+  });
+  const { end } = payrollPeriodBounds(year, month);
+  const eligibleIds = new Set(
+    listEligiblePayrollEmployees(employees, end).map((row) => row.employeeId),
+  );
   const rows = await prisma.employeePayroll.findMany({
     where: { year, month, ...payrollCountedWhere },
     include: employeePayrollInclude,
     orderBy: [{ status: "asc" }, { employee: { lastName: "asc" } }],
   });
-  return rows;
+  return rows.filter(
+    (row) => row.status === PayrollStatus.PAID || eligibleIds.has(row.employeeId),
+  );
 }
 
 export function mapEmployeeService(employee: {

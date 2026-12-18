@@ -16,6 +16,7 @@ import LabExamsPendingDataTable, {
 } from '@/components/ui/LabExamsPendingDataTable.vue'
 import ExamReclamationModal from '@/components/comptabilite/ExamReclamationModal.vue'
 import ExamPaidDetailModal from '@/components/comptabilite/ExamPaidDetailModal.vue'
+import ExamPaidDateModal from '@/components/comptabilite/ExamPaidDateModal.vue'
 import ExamensPayesSubnav from '@/components/comptabilite/ExamensPayesSubnav.vue'
 import { activeExamKindsFromBlocks, normalizeLabExamPendingItem, type LabExamLine, type LabExamPendingItem } from '@/lib/lab-exam-pending'
 import { printAllPendingLabExamInvoices } from '@/lib/lab-exam-invoice'
@@ -49,6 +50,9 @@ const reclamationItem = ref<LabExamPendingItem | null>(null)
 const reclamationOpen = ref(false)
 const detailItem = ref<LabExamPendingItem | null>(null)
 const detailOpen = ref(false)
+const editDateItem = ref<LabExamPendingItem | null>(null)
+const editDateOpen = ref(false)
+const savingPaidDate = ref(false)
 
 function paidKindsOf(item: LabExamPendingItem): ExamKindSlug[] {
   const withoutOperation = (kinds: ExamKindSlug[]) =>
@@ -318,6 +322,32 @@ function closeDetail() {
   detailItem.value = null
 }
 
+function openEditDate(id: string) {
+  editDateItem.value = paidItems.value.find((row) => row.id === id) ?? null
+  editDateOpen.value = !!editDateItem.value
+}
+
+function closeEditDate() {
+  editDateOpen.value = false
+  editDateItem.value = null
+}
+
+async function savePaidDate(id: string, kind: ExamKindSlug, date: string) {
+  if (savingPaidDate.value) return
+  savingPaidDate.value = true
+  try {
+    await api.put(`/comptabilite/paid-exams/${id}/payment-date`, { kind, date })
+    closeEditDate()
+    message.value = uiText('Date du paiement mise à jour.')
+    messageType.value = 'success'
+    await load()
+  } catch (error: unknown) {
+    await showApiErrorModal(error, uiText('Impossible de modifier la date du paiement.'))
+  } finally {
+    savingPaidDate.value = false
+  }
+}
+
 function onReclamationSubmitted() {
   message.value = uiText(
     'Remboursement appliqué : les montants ont été déduits et les examens retirés du dossier payé.',
@@ -480,6 +510,7 @@ onMounted(() => {
           @print="onPrint"
           @reclaim="openReclamation"
           @view="openDetail"
+          @edit-date="openEditDate"
           @delete="deletePaidExams"
         />
       </UiCard>
@@ -492,6 +523,14 @@ onMounted(() => {
       @close="closeDetail"
       @print="onPrint"
       @delete="deletePaidExams"
+    />
+
+    <ExamPaidDateModal
+      v-model:open="editDateOpen"
+      :item="editDateItem"
+      :saving="savingPaidDate"
+      @close="closeEditDate"
+      @save="savePaidDate"
     />
 
     <ExamReclamationModal

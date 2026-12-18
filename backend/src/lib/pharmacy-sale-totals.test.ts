@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { pharmacySaleAmounts } from "./pharmacy-sale-totals.js";
+import { pharmacyPeriodTotals, pharmacySaleAmounts } from "./pharmacy-sale-totals.js";
 
 describe("pharmacySaleAmounts", () => {
   it("uses prescription net totals and subtracts net returns", () => {
@@ -46,5 +46,15 @@ describe("pharmacySaleAmounts", () => {
 
     assert.equal(amounts.grossTotalFcfa, 800);
     assert.equal(amounts.netTotalFcfa, 800);
+  });
+
+  it("keeps period refunds even when they exceed sales from that period", () => {
+    assert.deepEqual(
+      pharmacyPeriodTotals(
+        { grossTotalFcfa: 0, netTotalFcfa: 0 },
+        { grossRefundFcfa: 1_000, netRefundFcfa: 800 },
+      ),
+      { grossTotalFcfa: -1_000, netTotalFcfa: -800, reductionFcfa: 0 },
+    );
   });
 });

@@ -87,6 +87,11 @@ import ReceptionReductionFields from '@/components/reception/ReceptionReductionF
 import DoctorSharesReceivablePanel from '@/components/reception/DoctorSharesReceivablePanel.vue'
 import HospitalisationView from '@/views/HospitalisationView.vue'
 import { matchReceptionReductionPercent } from '@/lib/reception-reduction'
+import {
+  buildReceptionPatientListParams,
+  canonicalReceptionServiceName,
+  receptionRadioActivityAmountFcfa,
+} from '@/lib/reception-patient-list'
 
 type ReceptionStats = {
   registeredToday: number
@@ -122,6 +127,9 @@ type ReceptionStats = {
   activityAmountsFcfa?: Partial<
     Record<'exam' | 'hospitalization' | 'consultation' | 'operation' | 'radio' | 'echo', number>
   >
+  activityDoctorShareFcfa?: Partial<
+    Record<'exam' | 'hospitalization' | 'consultation' | 'operation' | 'radio' | 'echo', number>
+  >
 }
 
 type Patient = {
@@ -150,6 +158,7 @@ type Patient = {
     paidAmountFcfa: number
     remainingFcfa: number
     payable: boolean
+    paidAt?: string | null
   } | null
 }
 
@@ -192,6 +201,7 @@ type ReceiptData = {
   gender?: string | null
   phone?: string | null
   processedBy?: string
+  isKinesitherapie?: boolean
 }
 
 const { uiText, clinicServiceText, dateText, localeCode } = useAppI18n()
@@ -253,7 +263,11 @@ function openDashboardStat(id: string) {
     historyMode.value = false
     void loadPatients()
   }
-  selectedActivityCard.value = selectedActivityCard.value === id ? '' : id
+  const nextActivityCard = selectedActivityCard.value === id ? '' : id
+  if (nextActivityCard && serviceFilter.value.trim()) {
+    serviceFilter.value = ''
+  }
+  selectedActivityCard.value = nextActivityCard
   openRegisteredPatientsList()
 }
 
@@ -772,15 +786,18 @@ function patientMatchesSearch(patient: Patient, query: string) {
 }
 
 const visiblePatients = computed(() => {
+  const query = search.value.trim()
+  if (query) {
+    return patients.value.filter((patient) => patientMatchesSearch(patient, query))
+  }
+
   const ids = historyMode.value ? null : activityPatientIds.value
   const source = ids
     ? activityPatients.value
     : historyMode.value
       ? patients.value
       : patients.value.filter((patient) => patient.active !== false)
-  const query = search.value.trim()
-  if (historyMode.value || !query) return source
-  return source.filter((patient) => patientMatchesSearch(patient, query))
+  return source
 })
 
 async function loadActivityPatients() {
@@ -819,6 +836,8 @@ const searchLabel = computed(() =>
 )
 
 const listDateLabel = computed(() => {
+  if (search.value.trim()) return uiText('Toutes les dates')
+
   const formatOne = (value: string) => {
     if (!value) return uiText("Aujourd'hui")
     const [y, m, d] = value.split('-').map(Number)
@@ -840,6 +859,10 @@ const listDateLabel = computed(() => {
 })
 
 const patientsPanelSubtitle = computed(() => {
+  if (search.value.trim()) {
+    return uiText('Recherche dans tous les dossiers accessibles — toutes les dates et tous les services')
+  }
+
   if (historyMode.value) {
     return uiText(
       auth.user?.role === 'RECEPTIONNISTE'
@@ -857,7 +880,7 @@ const patientsPanelSubtitle = computed(() => {
           : selectedActivityCard.value === 'surgery'
             ? uiText('Opérations')
             : selectedActivityCard.value === 'radio'
-              ? uiText('Radiologie')
+              ? uiText('Imagerie / Radiologie')
               : selectedActivityCard.value === 'echo'
                 ? uiText('Échographie')
                 : ''
@@ -883,7 +906,9 @@ const patientsPanelSubtitle = computed(() => {
   )
 })
 
-const serviceFilterOptions = computed(() => services.value.map((service) => service.name))
+const serviceFilterOptions = computed(() =>
+  [...new Set(services.value.map((service) => canonicalReceptionServiceName(service.name)))],
+)
 
 const canExportPatients = computed(
   () => auth.user?.role === 'ADMIN' || auth.user?.role === 'GESTIONNAIRE',
@@ -1147,10 +1172,71 @@ let resettingListFilters = false
 
 /** Somme encaissée d'une carte, affichée sous le nombre de patients. */
 function activityAmountHint(key: keyof NonNullable<ReceptionStats['activityAmountsFcfa']>) {
-  return `${formatFcfaCompact(stats.value.activityAmountsFcfa?.[key] ?? 0)} ${currencyUnit()}`
+  const amount =
+    key === 'radio'
+      ? receptionRadioActivityAmountFcfa(stats.value.radioPatientsCount ?? 0)
+      : (stats.value.activityAmountsFcfa?.[key] ?? 0)
+  return `${formatFcfaCompact(amount)} ${currencyUnit()}`
+}
+
+function activityAmountKeyForCard(
+  card: string,
+): keyof NonNullable<ReceptionStats['activityAmountsFcfa']> | null {
+  switch (card) {
+    case 'lab':
+      return 'exam'
+    case 'hospitalization':
+      return 'hospitalization'
+    case 'consultations':
+      return 'consultation'
+    case 'surgery':
+      return 'operation'
+    case 'radio':
+      return 'radio'
+    case 'echo':
+      return 'echo'
+    default:
+      return null
+  }
+}
+
+function activityCardLabel(card: string): string {
+  switch (card) {
+    case 'lab':
+      return 'Laboratoire'
+    case 'hospitalization':
+      return 'Hospitalisation'
+    case 'consultations':
+      return 'Consultations'
+    case 'surgery':
+      return 'Opérations'
+    case 'radio':
+      return 'Imagerie / Radiologie'
+    case 'echo':
+      return 'Échographie'
+    default:
+      return ''
+  }
 }
 
 const dashboardStats = computed(() => {
+  const selectedActivityKey = activityAmountKeyForCard(selectedActivityCard.value)
+  const selectedActivityLabel = selectedActivityKey
+    ? uiText(activityCardLabel(selectedActivityCard.value))
+    : ''
+  const selectedActivityAmount =
+    selectedActivityKey === 'radio'
+      ? receptionRadioActivityAmountFcfa(stats.value.radioPatientsCount ?? 0)
+      : selectedActivityKey
+        ? (stats.value.activityAmountsFcfa?.[selectedActivityKey] ?? 0)
+        : null
+  const selectedActivityDoctorShare = selectedActivityKey
+    ? (stats.value.activityDoctorShareFcfa?.[selectedActivityKey] ?? 0)
+    : null
+  const selectedActivityClinicShare =
+    selectedActivityAmount != null && selectedActivityDoctorShare != null
+      ? Math.max(0, selectedActivityAmount - selectedActivityDoctorShare)
+      : null
   const serviceHint = serviceFilter.value.trim()
     ? clinicServiceText(serviceFilter.value.trim())
     : ''
@@ -1158,6 +1244,7 @@ const dashboardStats = computed(() => {
     ? uiText("aujourd'hui")
     : listDateLabel.value
   const revenueScope = [
+    selectedActivityLabel,
     !isListDateToday.value ? periodLabel : '',
     selectedReceptionistName.value,
     selectedDoctorName.value,
@@ -1171,7 +1258,7 @@ const dashboardStats = computed(() => {
   return [
   {
     id: 'radio',
-    label: 'Radiologie',
+    label: 'Imagerie / Radiologie',
     value: stats.value.radioPatientsCount ?? 0,
     hint: activityAmountHint('radio'),
     icon: ScanLine,
@@ -1232,7 +1319,12 @@ const dashboardStats = computed(() => {
   {
     id: 'revenue',
     label: revenueLabel,
-    value: formatFcfaCompact(stats.value.clinicShareFcfa ?? stats.value.totalCollectedFcfa ?? 0),
+    value: formatFcfaCompact(
+      selectedActivityClinicShare ??
+        stats.value.clinicShareFcfa ??
+        stats.value.totalCollectedFcfa ??
+        0,
+    ),
     hint: 'Part de la clinique',
     icon: Banknote,
     variant: 'violet' as const,
@@ -1242,8 +1334,10 @@ const dashboardStats = computed(() => {
   {
     id: 'doctor-share',
     label: 'Part des médecins',
-    value: formatFcfaCompact(stats.value.doctorShareFcfa ?? 0),
-    hint: 'Consultations et opérations',
+    value: formatFcfaCompact(
+      selectedActivityDoctorShare ?? stats.value.doctorShareFcfa ?? 0,
+    ),
+    hint: selectedActivityLabel || 'Consultations et opérations',
     icon: Percent,
     variant: 'green' as const,
     money: true,
@@ -1371,6 +1465,7 @@ function toggleColleagueHistory() {
 }
 
 async function loadPatients() {
+  const query = search.value.trim()
   loadingPatients.value = true
   try {
     let from = listFrom.value || todayInputValue()
@@ -1380,22 +1475,18 @@ async function loadPatients() {
       listFrom.value = from
       listTo.value = to
     }
-    const { data } = await api.get('/patients', {
-      params: historyMode.value
-        ? {
-            othersUntreated: '1',
-            service: serviceFilter.value.trim() || undefined,
-          }
-        : {
-            from,
-            to,
-            createdById: canFilterByReceptionist.value
-              ? filterReceptionistId.value || undefined
-              : undefined,
-            doctorId: canFilterByDoctor.value ? filterDoctorId.value || undefined : undefined,
-            service: serviceFilter.value.trim() || undefined,
-          },
+    const params = buildReceptionPatientListParams({
+      search: query,
+      historyMode: historyMode.value,
+      from,
+      to,
+      createdById: canFilterByReceptionist.value
+        ? filterReceptionistId.value || undefined
+        : undefined,
+      doctorId: canFilterByDoctor.value ? filterDoctorId.value || undefined : undefined,
+      service: canonicalReceptionServiceName(serviceFilter.value),
     })
+    const { data } = await api.get('/patients', { params })
     patients.value = sortPatientsNewestFirst(data)
   } finally {
     loadingPatients.value = false
@@ -1707,12 +1798,17 @@ async function printDetailReceipt(
     reduction: exempt ? 0 : reduction,
     total: exempt ? 0 : total,
     invoiceNumber,
-    date: new Date().toLocaleString('fr-FR'),
+    date: payment?.paidAt
+      ? new Date(payment.paidAt).toLocaleString('fr-FR')
+      : new Date().toLocaleString('fr-FR'),
     age: detail.age,
     ageUnit: normalizePatientAgeUnit(detail.ageUnit),
     gender: detail.gender,
     phone: detail.phone,
     processedBy: currentReceptionistName(),
+    isKinesitherapie: isKinesitherapieServiceName(
+      visit?.serviceName || detail.service || '',
+    ),
   })
 }
 
@@ -1778,6 +1874,7 @@ async function createPatientAndVisit() {
       gender: form.value.gender,
       phone: form.value.phone.trim() || undefined,
       processedBy: currentReceptionistName(),
+      isKinesitherapie: isKinesitherapieServiceName(form.value.service),
     })
     showAlert(
       translateTemplate(
@@ -1992,6 +2089,7 @@ async function submitReconsultation() {
     }>('/visits', {
       patientId: patient.id,
       doctorId: reconsultForm.value.doctorId,
+      service: reconsultForm.value.service,
       consultationAmountFcfa: amount,
       reductionFcfa: reduction,
     })
@@ -2017,6 +2115,7 @@ async function submitReconsultation() {
       gender: patient.gender,
       phone: patient.phone ?? undefined,
       processedBy: currentReceptionistName(),
+      isKinesitherapie: isKinesitherapieServiceName(reconsultForm.value.service),
     })
     showAlert(
       hint
@@ -2125,6 +2224,7 @@ function clearListFilters() {
 
 watch(search, () => {
   if (resettingListFilters) return
+  if (search.value.trim()) selectedActivityCard.value = ''
   clearTimeout(searchTimer)
   searchTimer = setTimeout(loadPatients, 300)
 })
@@ -2298,7 +2398,7 @@ onUnmounted(clearAlert)
                   type="date"
                   class="date-filter__input"
                   :max="listTo || undefined"
-                  :disabled="historyMode"
+                  :disabled="historyMode || Boolean(search.trim())"
                   :aria-label="uiText('Du')"
                 />
               </label>
@@ -2309,12 +2409,12 @@ onUnmounted(clearAlert)
                   type="date"
                   class="date-filter__input"
                   :min="listFrom || undefined"
-                  :disabled="historyMode"
+                  :disabled="historyMode || Boolean(search.trim())"
                   :aria-label="uiText('Au')"
                 />
               </label>
               <button
-                v-if="!isListDateToday"
+                v-if="!search.trim() && !isListDateToday"
                 type="button"
                 class="date-filter__today"
                 @click="resetListDateToToday"
@@ -2333,7 +2433,11 @@ onUnmounted(clearAlert)
 
             <label v-if="canFilterByReceptionist" class="receptionist-filter">
               <span class="date-filter__label">{{ uiText('Réceptionniste') }}</span>
-              <select v-model="filterReceptionistId" class="receptionist-filter__select">
+              <select
+                v-model="filterReceptionistId"
+                class="receptionist-filter__select"
+                :disabled="Boolean(search.trim())"
+              >
                 <option value="">{{ uiText('Tous les réceptionnistes') }}</option>
                 <option v-for="item in receptionists" :key="item.id" :value="item.id">
                   {{ item.name }}
@@ -2343,7 +2447,11 @@ onUnmounted(clearAlert)
 
             <label v-if="canFilterByDoctor" class="receptionist-filter">
               <span class="date-filter__label">{{ uiText('Médecin') }}</span>
-              <select v-model="filterDoctorId" class="receptionist-filter__select">
+              <select
+                v-model="filterDoctorId"
+                class="receptionist-filter__select"
+                :disabled="Boolean(search.trim())"
+              >
                 <option value="">{{ uiText('Tous les médecins') }}</option>
                 <option v-for="doctor in sortedDoctors" :key="doctor.id" :value="doctor.id">
                   {{ fullName(doctor.firstName, doctor.lastName) }}
@@ -2391,7 +2499,7 @@ onUnmounted(clearAlert)
                 Mes dossiers
               </UiButton>
               <ExportButtons
-                v-if="canExportPatients && !historyMode"
+                v-if="canExportPatients && !historyMode && !search.trim()"
                 :disabled="loadingPatients || exportingPatients || !patients.length"
                 @pdf="exportPatients('pdf')"
                 @excel="exportPatients('excel')"
@@ -2423,7 +2531,9 @@ onUnmounted(clearAlert)
             :patients="visiblePatients"
             :loading="loadingPatients || loadingActivityPatients || !!togglingPatientId"
             :service-options="serviceFilterOptions"
-            v-model:service-filter="serviceFilter"
+            :service-filter="search.trim() ? '' : serviceFilter"
+            :service-filter-disabled="Boolean(search.trim())"
+            @update:service-filter="serviceFilter = $event"
             :show-receptionist="canFilterByReceptionist || historyMode"
             :show-toggle-active="false"
             show-print

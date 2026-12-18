@@ -4,7 +4,8 @@
 
 param(
     [int]$KeepDays = 7,
-    [string]$BackupRoot = ''
+    [string]$BackupRoot = '',
+    [string]$UsbBackupRoot = 'D:\Sauvegarde auto App alwatan'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -136,6 +137,29 @@ try {
             Write-Host "Suppression ancienne sauvegarde : $($_.Name)" -ForegroundColor DarkGray
             Remove-Item $_.FullName -Force
         }
+
+    try {
+        $usbPostgresRoot = Join-Path $UsbBackupRoot 'postgres'
+        New-Item -ItemType Directory -Force -Path $usbPostgresRoot | Out-Null
+        Copy-Item -Path $outFile -Destination (Join-Path $usbPostgresRoot (Split-Path $outFile -Leaf)) -Force
+
+        if ($uploadsZip -and (Test-Path $uploadsZip)) {
+            $usbUploadsRoot = Join-Path $UsbBackupRoot 'uploads'
+            New-Item -ItemType Directory -Force -Path $usbUploadsRoot | Out-Null
+            Copy-Item -Path $uploadsZip -Destination (Join-Path $usbUploadsRoot (Split-Path $uploadsZip -Leaf)) -Force
+            Get-ChildItem -Path $usbUploadsRoot -Filter 'uploads-*.zip' -ErrorAction SilentlyContinue |
+                Where-Object { $_.LastWriteTime -lt $cutoff } |
+                ForEach-Object { Remove-Item $_.FullName -Force }
+        }
+
+        Get-ChildItem -Path $usbPostgresRoot -Filter 'alwatan-*.sql' -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTime -lt $cutoff } |
+            ForEach-Object { Remove-Item $_.FullName -Force }
+        Write-Host "Copie USB OK -> $UsbBackupRoot" -ForegroundColor Green
+    } catch {
+        Write-Warning "Copie USB impossible ($UsbBackupRoot) : $($_.Exception.Message). La sauvegarde du projet est conservee."
+        Write-BackupFailure "Copie USB impossible ($UsbBackupRoot) : $($_.Exception.Message)"
+    }
 
     Write-Output $outFile
 } catch {

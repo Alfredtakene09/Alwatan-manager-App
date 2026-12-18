@@ -19,8 +19,9 @@ export function isHiddenPlatformAdminEmployee(employee: {
   lastName?: string | null
   jobTitle?: string | null
   user?: { role?: string | null } | null
-}): boolean {
-  if (employee.user?.role === 'ADMIN') return true
+}, options: { includeAdminEmployees?: boolean } = {}): boolean {
+  const includeAdminEmployees = options.includeAdminEmployees ?? false
+  if (!includeAdminEmployees && employee.user?.role === 'ADMIN') return true
 
   const title = normalizeAdminText(employee.jobTitle)
   const firstName = normalizeAdminText(employee.firstName)
@@ -37,17 +38,18 @@ export function isHiddenPlatformAdminEmployee(employee: {
     return true
   }
 
-  if (!title) return false
-  return (
+  if (
     title.includes('superadmin') ||
     title.includes('super-admin') ||
     title.includes('super administrateur') ||
     title.includes('superadministrateur') ||
-    title === 'administrateur' ||
     title.includes('administrateur systeme') ||
-    title.includes('admin systeme') ||
-    title === 'admin'
-  )
+    title.includes('admin systeme')
+  ) {
+    return true
+  }
+  if (includeAdminEmployees || !title) return false
+  return title === 'administrateur' || title === 'admin'
 }
 
 export function isHiddenPlatformAdminJobTitle(label?: string | null): boolean {

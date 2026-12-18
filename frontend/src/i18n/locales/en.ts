@@ -465,6 +465,10 @@ export default {
     Examens: 'Exams',
     'Net payé': 'Net paid',
     'Payé le': 'Paid on',
+    'Modifier la date': 'Edit date',
+    'Date du paiement': 'Payment date',
+    'Date du paiement mise à jour.': 'Payment date updated.',
+    'Impossible de modifier la date du paiement.': 'Unable to update the payment date.',
     "Détail de l'encaissement": 'Payment details',
     'Examens ajoutés — à encaisser': 'Changed lines — to collect',
     'Le médecin a modifié ces lignes après le paiement. Seul l\'écart de prix reste à encaisser.':
@@ -1481,6 +1485,7 @@ export default {
     'Soir ({start}h – {end}h)': 'Evening ({start}h – {end}h)',
     'Nuit ({start}h – {end}h)': 'Night ({start}h – {end}h)',
     Radiologie: 'Radiology',
+    'Imagerie / Radiologie': 'Imaging / Radiology',
     Échographie: 'Ultrasound',
     Odontologie: 'Dental',
     Comptabilités: 'Accounting',
@@ -3013,6 +3018,8 @@ export default {
     'Paiement partiel': 'Partial payment',
     'Pas encore payé': 'Not paid yet',
     'Toutes les dates': 'All dates',
+    'Recherche dans tous les dossiers accessibles — toutes les dates et tous les services':
+      'Search all accessible patient records — all dates and services',
     'Aucun solde à encaisser pour cette opération.': 'No balance to collect for this operation.',
     'Impossible d\'ouvrir l\'encaissement.': 'Unable to open the payment.',
     'Tous les examens': 'All exams',

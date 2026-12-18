@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import axios from 'axios'
-import { Plus, HandCoins, Ban, Trash2, Search, Printer, Download, Eye } from '@lucide/vue'
+import { Plus, HandCoins, Ban, Trash2, Search, Printer, Download, Eye, Pencil } from '@lucide/vue'
 import api from '@/api/client'
 import { formatFcfa } from '@/lib/roles'
 import { formatShortDate } from '@/lib/admin-dashboard'
@@ -59,6 +59,7 @@ const employees = ref<SalaryAdvanceEmployeeOption[]>([])
 const loading = ref(false)
 const saving = ref(false)
 const showModal = ref(false)
+const editingAdvance = ref<SalaryAdvanceRow | null>(null)
 const formError = ref('')
 const statusFilter = ref<StatusFilter>('all')
 const searchQuery = ref('')
@@ -139,12 +140,20 @@ async function loadRows() {
 }
 
 function openCreate() {
+  editingAdvance.value = null
+  formError.value = ''
+  showModal.value = true
+}
+
+function openEdit(row: SalaryAdvanceRow) {
+  editingAdvance.value = row
   formError.value = ''
   showModal.value = true
 }
 
 function closeModal() {
   showModal.value = false
+  editingAdvance.value = null
   formError.value = ''
 }
 
@@ -152,7 +161,11 @@ async function submitForm(payload: SalaryAdvanceFormPayload) {
   saving.value = true
   formError.value = ''
   try {
-    await api.post(`${props.apiBasePath}/salary-advances`, payload)
+    if (editingAdvance.value) {
+      await api.put(`${props.apiBasePath}/salary-advances/${editingAdvance.value.id}`, payload)
+    } else {
+      await api.post(`${props.apiBasePath}/salary-advances`, payload)
+    }
     closeModal()
     await loadRows()
   } catch (error) {
@@ -467,6 +480,13 @@ defineExpose({ reload: loadRows })
                 @click="viewedAdvance = row"
               />
               <GestionnaireRowAction
+                v-if="row.status === 'PENDING' && row.remainingFcfa === row.amountFcfa"
+                :icon="Pencil"
+                label="Modifier"
+                variant="edit"
+                @click="openEdit(row)"
+              />
+              <GestionnaireRowAction
                 v-if="row.status === 'PENDING'"
                 :icon="Ban"
                 label="Annuler"
@@ -508,6 +528,7 @@ defineExpose({ reload: loadRows })
     :open="showModal"
     :employees="employees"
     :saving="saving"
+    :editing="editingAdvance"
     :error-message="formError"
     @close="closeModal"
     @submit="submitForm"

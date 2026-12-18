@@ -12,7 +12,6 @@ import {
   resolveAssistantPercent,
   type DoctorProfile,
 } from "./doctor-compensation.js";
-import { collectedAmountFcfa } from "./surgery-cost-shares.js";
 import { parsePrescribedExamsByKind, registrationExamQuantity } from "./lab-notes.js";
 
 export { registrationExamQuantity };
@@ -96,6 +95,7 @@ const summaryInvoiceSelect = {
   payments: {
     select: { amountFcfa: true, paidAt: true },
   },
+  _count: { select: { payments: true } },
   surgeryCaseId: true,
   hospitalizationId: true,
   patient: { select: { createdAt: true, createdById: true } },
@@ -206,11 +206,23 @@ export function usesCollectedRegistrationRules(invoice: RegistrationRuleInvoice)
  * À partir du 10 oct. pour Monera, puis du 11 oct. pour tous : uniquement le payé.
  * Avant : le montant facturé, comme sur les cumuls déjà imprimés.
  */
-function summaryAmountFcfa(invoice: SummaryInvoice): number {
+function summaryAmountFcfa(
+  invoice: SummaryInvoice,
+  period?: { from: Date; to: Date } | null,
+): number {
   const billed = Math.max(0, invoice.amountFcfa ?? 0);
   if (!usesCollectedRegistrationRules(invoice)) return billed;
   const paid = Math.max(0, invoice.paidAmountFcfa ?? 0);
   if (invoice.status === InvoiceStatus.CANCELLED) return 0;
+  if (period) {
+    if (invoice.payments.length > 0) {
+      return invoice.payments.reduce((sum, payment) => sum + payment.amountFcfa, 0);
+    }
+    if ((invoice._count?.payments ?? 0) > 0) return 0;
+    const collectedAt = invoice.paidAt;
+    if (!collectedAt || collectedAt < period.from || collectedAt >= period.to) return 0;
+    return paid > 0 ? paid : billed;
+  }
   if (
     invoice.type === InvoiceType.LAB_EXAM &&
     invoice.billingExamKind &&
@@ -232,14 +244,22 @@ function summaryAmountFcfa(invoice: SummaryInvoice): number {
  * Consultation : le montant saisi sur la ligne (après réduction).
  * Sans montant de ligne, on reprend le prix actuel de la fiche médecin.
  */
-export function consultationTariffAmount(invoice: SummaryInvoice, collectedFcfa: number): number {
+export function consultationTariffAmount(
+  invoice: SummaryInvoice,
+  collectedFcfa: number,
+  period?: { from: Date; to: Date } | null,
+): number {
   if (collectedFcfa <= 0 || invoice.type !== InvoiceType.CONSULTATION) return collectedFcfa;
   const reduction = Math.max(0, invoice.visit?.reductionFcfa ?? 0);
   const lineFee = invoice.visit?.consultationFeeFcfa ?? 0;
-  if (lineFee > 0) return Math.max(0, lineFee - reduction);
+  if (lineFee > 0) {
+    const tariff = Math.max(0, lineFee - reduction);
+    return period ? Math.min(collectedFcfa, tariff) : tariff;
+  }
   const price = invoiceDoctor(invoice)?.employee?.consultationTotalFcfa ?? 0;
   if (price <= 0) return collectedFcfa;
-  return Math.max(0, price - reduction);
+  const tariff = Math.max(0, price - reduction);
+  return period ? Math.min(collectedFcfa, tariff) : tariff;
 }
 
 /** Le médecin actuellement affecté à la ligne prime sur celui de l'ancienne consultation. */
@@ -622,13 +642,23 @@ export type RegistrationActivityCounts = {
 type RegistrationActivityKey = keyof RegistrationActivityPatientIds;
 
 /** Radiologie et échographie ont leur propre carte ; le reste des examens va au laboratoire. */
-function examActivityKey(label: string): "exam" | "radio" | "echo" {
-  if (label === "Radiologie") return "radio";
-  if (label === "Echographie") return "echo";
+export function registrationExamActivityKey(label: string): "exam" | "radio" | "echo" {
+  const normalized = label
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "");
+  if (normalized.includes("radiolog") || normalized.includes("imager") || normalized === "radio") {
+    return "radio";
+  }
+  if (normalized === "echographie" || normalized === "echo") return "echo";
   return "exam";
 }
 
-function registrationActivityGroups(invoices: SummaryInvoice[]) {
+function registrationActivityGroups(
+  invoices: SummaryInvoice[],
+  period?: { from: Date; to: Date } | null,
+) {
   const patients: Record<RegistrationActivityKey, Set<string>> = {
     consultation: new Set<string>(),
     operation: new Set<string>(),
@@ -647,14 +677,18 @@ function registrationActivityGroups(invoices: SummaryInvoice[]) {
   };
 
   for (const invoice of invoices) {
-    const amountFcfa = consultationTariffAmount(invoice, summaryAmountFcfa(invoice));
+    const amountFcfa = consultationTariffAmount(
+      invoice,
+      summaryAmountFcfa(invoice, period),
+      period,
+    );
     if (amountFcfa <= 0 || !invoice.patientId) continue;
     const { group, label } = classifyInvoiceForDayClosure(invoice);
     let key: RegistrationActivityKey;
     if (group === "consultation") key = "consultation";
     else if (group === "operation") key = "operation";
     else if (group === "hospitalization") key = "hospitalization";
-    else if (isCollectedExamInvoice(invoice)) key = examActivityKey(label);
+    else if (isCollectedExamInvoice(invoice)) key = registrationExamActivityKey(label);
     else continue;
     patients[key].add(invoice.patientId);
     amounts[key] += amountFcfa;
@@ -772,6 +806,36 @@ export type RegistrationActivityPatientIds = {
 /** Montant encaissé de chaque carte d'enregistrement. */
 export type RegistrationActivityAmounts = Record<keyof RegistrationActivityPatientIds, number>;
 
+export function registrationActivityDoctorShares(
+  lines: Pick<RegistrationSummaryLine, "group" | "serviceName" | "doctorShareFcfa">[],
+  operationDoctorShareFcfa: number,
+): RegistrationActivityAmounts {
+  const shares: RegistrationActivityAmounts = {
+    consultation: 0,
+    operation: 0,
+    exam: 0,
+    hospitalization: 0,
+    radio: 0,
+    echo: 0,
+  };
+
+  let hasOperationLines = false;
+  for (const line of lines) {
+    let key: keyof RegistrationActivityAmounts | null = null;
+    if (line.group === "consultation") key = "consultation";
+    else if (line.group === "operation") {
+      key = "operation";
+      hasOperationLines = true;
+    } else if (line.group === "hospitalization") key = "hospitalization";
+    else if (line.group === "exam" || line.group === "other") {
+      key = registrationExamActivityKey(line.serviceName);
+    }
+    if (key) shares[key] += line.doctorShareFcfa;
+  }
+  if (!hasOperationLines) shares.operation = Math.max(0, operationDoctorShareFcfa);
+  return shares;
+}
+
 export async function buildRegistrationReport(options: RegistrationSummaryOptions): Promise<{
   lines: RegistrationSummaryLine[];
   activity: RegistrationActivityCounts;
@@ -779,9 +843,9 @@ export async function buildRegistrationReport(options: RegistrationSummaryOption
   activityAmountsFcfa: RegistrationActivityAmounts;
 }> {
   const invoices = await withCatalogOperations(await loadRegistrationInvoices(options));
-  const { patients: groups, amounts } = registrationActivityGroups(invoices);
+  const { patients: groups, amounts } = registrationActivityGroups(invoices, options.period);
   return {
-    lines: summarizeRegistrationInvoices(invoices),
+    lines: summarizeRegistrationInvoices(invoices, options.period),
     activity: activityCounts(groups),
     activityPatientIds: {
       consultation: [...groups.consultation],
@@ -852,14 +916,17 @@ function consultationsForSummary(invoices: PricedInvoice[]): PricedInvoice[] {
 }
 
 /** Regroupe les factures en lignes du cumul (exporté pour les tests). */
-export function summarizeRegistrationInvoices(invoices: PricedInvoice[]): RegistrationSummaryLine[] {
+export function summarizeRegistrationInvoices(
+  invoices: PricedInvoice[],
+  period?: { from: Date; to: Date } | null,
+): RegistrationSummaryLine[] {
   const grouped = new Map<string, Accumulator>();
   const rows = consultationsForSummary(invoices);
   const examCarriers = examCountCarrierIds(rows);
 
   for (const invoice of rows) {
-    const collectedFcfa = summaryAmountFcfa(invoice);
-    const amountFcfa = consultationTariffAmount(invoice, collectedFcfa);
+    const collectedFcfa = summaryAmountFcfa(invoice, period);
+    const amountFcfa = consultationTariffAmount(invoice, collectedFcfa, period);
     if (amountFcfa <= 0) continue;
 
     const { label, group } = classifyInvoiceForDayClosure(invoice);
@@ -920,14 +987,7 @@ export function summarizeRegistrationInvoices(invoices: PricedInvoice[]): Regist
     }
     row.amountFcfa += amountFcfa;
 
-    const shareBase =
-      group === "operation"
-        ? collectedAmountFcfa({
-            paidAmountFcfa: invoice.paidAmountFcfa,
-            amountFcfa,
-            status: invoice.status,
-          })
-        : amountFcfa;
+    const shareBase = amountFcfa;
     const share = invoiceShare(invoice, group, shareBase);
     row.doctorShareFcfa += share.shareFcfa;
     if (group === "operation") {

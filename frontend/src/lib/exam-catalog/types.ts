@@ -232,21 +232,23 @@ export function countExamsByKind(examsByKind: ExamsByKind): number {
 
 
 export function groupExamsByCategory(exams: CatalogExam[]): Map<string, CatalogExam[]> {
-
   const map = new Map<string, CatalogExam[]>()
-
   for (const exam of exams) {
-
-    const list = map.get(exam.category) ?? []
-
+    const category = isImagingExamCategory(exam.category) ? 'Imagerie' : exam.category
+    const list = map.get(category) ?? []
     list.push(exam)
-
-    map.set(exam.category, list)
-
+    map.set(category, list)
   }
-
   return map
+}
 
+export function isImagingExamCategory(category: string): boolean {
+  const normalized = category
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+  return normalized.includes('imager') || normalized.includes('radiolog') || normalized === 'radio'
 }
 
 

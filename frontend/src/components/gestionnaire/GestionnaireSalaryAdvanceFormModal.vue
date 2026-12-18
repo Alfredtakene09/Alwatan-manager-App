@@ -23,10 +23,19 @@ export type SalaryAdvanceFormPayload = {
   comment?: string
 }
 
+export type SalaryAdvanceFormEdit = {
+  employeeId: string
+  amountFcfa: number
+  installmentFcfa: number | null
+  businessDate: string
+  comment: string | null
+}
+
 const props = defineProps<{
   open: boolean
   saving?: boolean
   employees: SalaryAdvanceEmployeeOption[]
+  editing?: SalaryAdvanceFormEdit | null
   errorMessage?: string
 }>()
 
@@ -54,13 +63,24 @@ const form = ref(emptyForm())
 const localError = ref('')
 
 watch(
-  () => props.open,
-  (isOpen) => {
+  () => [props.open, props.editing] as const,
+  ([isOpen, editing]) => {
     if (!isOpen) return
     localError.value = ''
-    form.value = emptyForm()
+    form.value = editing
+      ? {
+          employeeId: editing.employeeId,
+          amountFcfa: String(editing.amountFcfa),
+          installmentMode: editing.installmentFcfa == null ? 'full' : 'installment',
+          installmentFcfa: editing.installmentFcfa == null ? '' : String(editing.installmentFcfa),
+          businessDate: editing.businessDate,
+          comment: editing.comment ?? '',
+        }
+      : emptyForm()
   },
 )
+
+const isEditing = computed(() => Boolean(props.editing))
 
 const selectedEmployee = computed(() =>
   props.employees.find((row) => row.id === form.value.employeeId) ?? null,
@@ -132,7 +152,7 @@ function submit() {
   <UiFormModal
     v-if="open"
     title-id="gestionnaire-salary-advance-modal-title"
-    title="Nouvelle avance sur salaire"
+    :title="isEditing ? 'Modifier l’avance sur salaire' : 'Nouvelle avance sur salaire'"
     :subtitle="modalSubtitle"
     :icon="HandCoins"
     size="wide"
@@ -235,7 +255,7 @@ function submit() {
     <template #footer>
       <UiButton variant="ghost" @click="emit('close')">Annuler</UiButton>
       <UiButton variant="primary" :icon="Save" :disabled="saving" @click="submit">
-        {{ saving ? 'Enregistrement…' : 'Enregistrer l\'avance' }}
+        {{ saving ? 'Enregistrement…' : isEditing ? 'Modifier l\'avance' : 'Enregistrer l\'avance' }}
       </UiButton>
     </template>
   </UiFormModal>

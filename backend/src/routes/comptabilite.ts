@@ -191,6 +191,11 @@ const createExamReclamationSchema = z.object({
   reasonDetail: z.string().max(2000).optional(),
 });
 
+const updatePaidExamDateSchema = z.object({
+  kind: z.enum(["specialty", "examen", "radio", "echo", "odonto"]),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+});
+
 const updateExamReclamationSchema = z.object({
   status: examReclamationStatusSchema,
 });
@@ -479,10 +484,10 @@ function mapLabExamPaid(consultation: {
   }
   const markerDates = Object.values(markerByKind);
   const paidAt =
-    consultation.labSentToLabAt ??
+    latestInvoiceAt ??
     (markerDates.length
       ? new Date(Math.max(...markerDates.map((d) => d.getTime())))
-      : latestInvoiceAt);
+      : consultation.labSentToLabAt);
 
   const billedByKind = parseBilledExamLabelsByKind(consultation.clinicalNotes);
   const hasBilledSnapshot = Object.values(billedByKind).some((labels) => (labels?.length ?? 0) > 0);
@@ -974,6 +979,103 @@ router.get("/paid-exams", cashierAccess, async (req, res) => {
       .map((row) => stripOperationFromPaidExam(mapLabExamPaid(row)))
       .filter((row) => (row.examLines?.length ?? 0) > 0 || (row.collectedFcfa ?? 0) > 0),
   );
+});
+
+router.put("/paid-exams/:consultationId/payment-date", cashierAccess, async (req, res) => {
+  const parsed = updatePaidExamDateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: "Type d'examen ou date invalide." });
+  }
+
+  const { kind, date } = parsed.data;
+  const [year, month, day] = date.split("-").map(Number);
+  const dateCheck = new Date(year, month - 1, day);
+  if (
+    dateCheck.getFullYear() !== year ||
+    dateCheck.getMonth() !== month - 1 ||
+    dateCheck.getDate() !== day
+  ) {
+    return res.status(400).json({ error: "Date invalide." });
+  }
+
+  const withSelectedDay = (time: Date | null | undefined) =>
+    new Date(
+      year,
+      month - 1,
+      day,
+      time?.getHours() ?? 12,
+      time?.getMinutes() ?? 0,
+      time?.getSeconds() ?? 0,
+      time?.getMilliseconds() ?? 0,
+    );
+
+  const consultationId = String(req.params.consultationId ?? "").trim();
+  const result = await prisma.$transaction(async (tx) => {
+    const consultation = await tx.consultation.findUnique({
+      where: { id: consultationId },
+      select: {
+        clinicalNotes: true,
+        visit: {
+          select: {
+            invoices: {
+              where: {
+                type: InvoiceType.LAB_EXAM,
+                billingExamKind: kind,
+                status: { in: [InvoiceStatus.PAID, InvoiceStatus.PARTIALLY_PAID] },
+                paidAmountFcfa: { gt: 0 },
+              },
+              select: {
+                id: true,
+                status: true,
+                paidAt: true,
+                payments: { select: { id: true, paidAt: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    if (!consultation) return null;
+    const invoices = consultation.visit.invoices;
+    if (!invoices.length) return null;
+
+    await Promise.all(
+      invoices.flatMap((invoice) => [
+        ...invoice.payments.map((payment) =>
+          tx.invoicePayment.update({
+            where: { id: payment.id },
+            data: { paidAt: withSelectedDay(payment.paidAt) },
+          }),
+        ),
+        ...(invoice.status === InvoiceStatus.PAID
+          ? [
+              tx.invoice.update({
+                where: { id: invoice.id },
+                data: { paidAt: withSelectedDay(invoice.paidAt) },
+              }),
+            ]
+          : []),
+      ]),
+    );
+    const markerDate = parsePaidExamKindsByKind(consultation.clinicalNotes)[kind];
+    await tx.consultation.update({
+      where: { id: consultationId },
+      data: {
+        clinicalNotes: appendPaidExamKindMarker(
+          consultation.clinicalNotes,
+          kind,
+          withSelectedDay(markerDate),
+        ),
+      },
+    });
+    return { updatedInvoices: invoices.length };
+  });
+
+  if (!result) {
+    return res.status(404).json({ error: "Aucun examen payé trouvé pour ce type." });
+  }
+  return res.json(result);
 });
 
 router.delete("/paid-exams/:consultationId", cashierAccess, requireAdmin, async (req, res) => {

@@ -7,7 +7,17 @@ export type PaymentInvoice = {
   amountFcfa: number;
   paidAmountFcfa: number;
   createdAt?: Date;
+  paidAt?: Date | null;
+  payments?: Array<{ paidAt: Date }>;
 };
+
+function latestInvoicePaymentAt(invoice: PaymentInvoice): Date | null {
+  const latestPayment = invoice.payments?.reduce<Date | null>(
+    (latest, payment) => (payment.paidAt > (latest ?? new Date(0)) ? payment.paidAt : latest),
+    null,
+  );
+  return latestPayment ?? invoice.paidAt ?? null;
+}
 
 export function mapInvoicePayment(invoice: PaymentInvoice | null | undefined) {
   if (!invoice || invoice.status === InvoiceStatus.CANCELLED) return null;
@@ -19,6 +29,7 @@ export function mapInvoicePayment(invoice: PaymentInvoice | null | undefined) {
     amountFcfa: invoice.amountFcfa,
     paidAmountFcfa: invoice.paidAmountFcfa,
     remainingFcfa,
+    paidAt: latestInvoicePaymentAt(invoice)?.toISOString() ?? null,
     payable:
       remainingFcfa > 0 &&
       (invoice.status === InvoiceStatus.PENDING ||
@@ -48,11 +59,16 @@ export function mapCombinedExamPayment(invoices: PaymentInvoice[]) {
     : paidAmountFcfa > 0
       ? InvoiceStatus.PARTIALLY_PAID
       : active[0]!.status;
+  const paidAt = active.reduce<Date | null>((latest, invoice) => {
+    const invoicePaidAt = latestInvoicePaymentAt(invoice);
+    return invoicePaidAt && invoicePaidAt > (latest ?? new Date(0)) ? invoicePaidAt : latest;
+  }, null);
   return mapInvoicePayment({
     id: active[0]!.id,
     invoiceNumber: active.map((invoice) => invoice.invoiceNumber).join(" + "),
     status,
     amountFcfa,
     paidAmountFcfa,
+    paidAt,
   });
 }

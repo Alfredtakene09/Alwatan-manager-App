@@ -25,3 +25,16 @@ export function pharmacySaleAmounts(sale: PharmacySaleAmountsSource) {
     ),
   };
 }
+
+export function pharmacyPeriodTotals(
+  sales: { grossTotalFcfa: number; netTotalFcfa: number },
+  returns: { grossRefundFcfa: number; netRefundFcfa: number },
+) {
+  const grossTotalFcfa = sales.grossTotalFcfa - returns.grossRefundFcfa;
+  const netTotalFcfa = sales.netTotalFcfa - returns.netRefundFcfa;
+  return {
+    grossTotalFcfa,
+    netTotalFcfa,
+    reductionFcfa: Math.max(0, grossTotalFcfa - netTotalFcfa),
+  };
+}

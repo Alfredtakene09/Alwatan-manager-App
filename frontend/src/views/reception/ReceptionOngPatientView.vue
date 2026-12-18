@@ -86,7 +86,11 @@ type OngPatientDetail = OngPatientRow & {
     totalFcfa?: number | null
     invoiceNumber?: string | null
   } | null
-  consultationPayment?: { amountFcfa?: number | null; invoiceNumber?: string | null } | null
+  consultationPayment?: {
+    amountFcfa?: number | null
+    invoiceNumber?: string | null
+    paidAt?: string | null
+  } | null
 }
 
 async function loadPartners() {
@@ -383,7 +387,9 @@ async function printOngReceipt(patientId: string) {
       reduction,
       total,
       invoiceNumber: visit?.invoiceNumber ?? payment?.invoiceNumber ?? uiText('Facturation différée'),
-      date: new Date().toLocaleString('fr-FR'),
+      date: payment?.paidAt
+        ? new Date(payment.paidAt).toLocaleString('fr-FR')
+        : new Date().toLocaleString('fr-FR'),
       age: detail.age,
       ageUnit: normalizePatientAgeUnit(detail.ageUnit),
       gender: detail.gender,

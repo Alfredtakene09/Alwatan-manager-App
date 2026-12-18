@@ -465,6 +465,10 @@ export default {
     Examens: 'الفحوصات',
     'Net payé': 'صافي المدفوع',
     'Payé le': 'تاريخ الدفع',
+    'Modifier la date': 'تعديل التاريخ',
+    'Date du paiement': 'تاريخ الدفع',
+    'Date du paiement mise à jour.': 'تم تحديث تاريخ الدفع.',
+    'Impossible de modifier la date du paiement.': 'تعذر تحديث تاريخ الدفع.',
     "Détail de l'encaissement": 'تفاصيل التحصيل',
     'Examens ajoutés — à encaisser': 'بنود معدّلة — للتحصيل',
     'Le médecin a modifié ces lignes après le paiement. Seul l\'écart de prix reste à encaisser.':
@@ -1482,6 +1486,7 @@ export default {
     'Soir ({start}h – {end}h)': 'مساء ({start}h – {end}h)',
     'Nuit ({start}h – {end}h)': 'ليل ({start}h – {end}h)',
     Radiologie: 'أشعة',
+    'Imagerie / Radiologie': 'التصوير الطبي / الأشعة',
     Échographie: 'موجات فوق صوتية',
     Odontologie: 'طب أسنان',
     Comptabilités: 'المحاسبة',
@@ -3013,6 +3018,8 @@ export default {
     'Paiement partiel': 'دفع جزئي',
     'Pas encore payé': 'لم يُدفع بعد',
     'Toutes les dates': 'كل التواريخ',
+    'Recherche dans tous les dossiers accessibles — toutes les dates et tous les services':
+      'البحث في جميع ملفات المرضى المسموح بها — كل التواريخ والخدمات',
     'Aucun solde à encaisser pour cette opération.': 'لا يوجد رصيد للتحصيل لهذه العملية.',
     'Impossible d\'ouvrir l\'encaissement.': 'تعذر فتح التحصيل.',
     'Tous les examens': 'جميع الفحوصات',

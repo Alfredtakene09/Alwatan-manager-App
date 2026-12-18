@@ -240,8 +240,9 @@ export function isHiddenPlatformAdminEmployee(employee: {
   lastName?: string | null;
   jobTitle?: string | null;
   user?: { role?: string | null } | null;
-}): boolean {
-  if (employee.user?.role === "ADMIN") return true;
+}, options: { includeAdminEmployees?: boolean } = {}): boolean {
+  const includeAdminEmployees = options.includeAdminEmployees ?? false;
+  if (!includeAdminEmployees && employee.user?.role === "ADMIN") return true;
 
   const title = normalizeAdminText(employee.jobTitle);
   const firstName = normalizeAdminText(employee.firstName);
@@ -258,17 +259,18 @@ export function isHiddenPlatformAdminEmployee(employee: {
     return true;
   }
 
-  if (!title) return false;
-  return (
+  if (
     title.includes("superadmin") ||
     title.includes("super-admin") ||
     title.includes("super administrateur") ||
     title.includes("superadministrateur") ||
-    title === "administrateur" ||
     title.includes("administrateur systeme") ||
-    title.includes("admin systeme") ||
-    title === "admin"
-  );
+    title.includes("admin systeme")
+  ) {
+    return true;
+  }
+  if (includeAdminEmployees || !title) return false;
+  return title === "administrateur" || title === "admin";
 }
 
 function normalizeAdminText(value?: string | null) {
@@ -279,22 +281,33 @@ function normalizeAdminText(value?: string | null) {
     .toLowerCase();
 }
 
-/** Clause Prisma pour exclure admin système / superadmin des listes employés. */
-export const hiddenPlatformAdminEmployeeWhere = {
-  NOT: {
-    OR: [
-      { user: { is: { role: "ADMIN" as const } } },
-      { lastName: { contains: "Superadmin", mode: "insensitive" as const } },
-      { firstName: { contains: "Superadmin", mode: "insensitive" as const } },
-      { jobTitle: { contains: "Superadmin", mode: "insensitive" as const } },
-      { jobTitle: { contains: "Superadministrateur", mode: "insensitive" as const } },
-      { jobTitle: { contains: "Super administrateur", mode: "insensitive" as const } },
-      { jobTitle: { contains: "Administrateur système", mode: "insensitive" as const } },
-      { jobTitle: { contains: "Administrateur systeme", mode: "insensitive" as const } },
-      { jobTitle: { contains: "Admin système", mode: "insensitive" as const } },
-      { jobTitle: { contains: "Admin systeme", mode: "insensitive" as const } },
-      { jobTitle: { equals: "Administrateur", mode: "insensitive" as const } },
-      { jobTitle: { equals: "Admin", mode: "insensitive" as const } },
-    ],
-  },
-};
+/** Clause Prisma pour exclure les comptes système des listes métier. */
+export function hiddenPlatformAdminEmployeeWhereForRegistry(includeAdminEmployees = false) {
+  const platformAdminConditions = [
+    { lastName: { contains: "Superadmin", mode: "insensitive" as const } },
+    { firstName: { contains: "Superadmin", mode: "insensitive" as const } },
+    { jobTitle: { contains: "Superadmin", mode: "insensitive" as const } },
+    { jobTitle: { contains: "Superadministrateur", mode: "insensitive" as const } },
+    { jobTitle: { contains: "Super administrateur", mode: "insensitive" as const } },
+    { jobTitle: { contains: "Administrateur système", mode: "insensitive" as const } },
+    { jobTitle: { contains: "Administrateur systeme", mode: "insensitive" as const } },
+    { jobTitle: { contains: "Admin système", mode: "insensitive" as const } },
+    { jobTitle: { contains: "Admin systeme", mode: "insensitive" as const } },
+  ];
+  const genericAdminConditions = includeAdminEmployees
+    ? []
+    : [
+        { user: { is: { role: "ADMIN" as const } } },
+        { jobTitle: { equals: "Administrateur", mode: "insensitive" as const } },
+        { jobTitle: { equals: "Admin", mode: "insensitive" as const } },
+      ];
+
+  return {
+    NOT: {
+      OR: [...platformAdminConditions, ...genericAdminConditions],
+    },
+  };
+}
+
+/** Clause par défaut : exclut également les fiches liées à un compte admin. */
+export const hiddenPlatformAdminEmployeeWhere = hiddenPlatformAdminEmployeeWhereForRegistry();

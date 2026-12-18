@@ -102,9 +102,12 @@ Aucun Node.js ni copie du projet complet n’est nécessaire sur les clients.
 ## Sauvegardes
 
 - Automatique toutes les **2 h** via le backend (`data-backup`) + tâche Windows de secours
-- Dossiers : `backups\postgres\`, `backups\uploads\`, manifests cloud : `backups\manifests\`
+- Dossiers projet : `backups\postgres\`, `backups\uploads\`, manifests : `backups\manifests\`
+- Copie USB automatique : `D:\Sauvegarde auto App alwatan\postgres\` et `...\uploads\` (manifests également copiés par le backend)
+- Chemin USB modifiable avec `BACKUP_USB_DIR` (backend) ou `-UsbBackupRoot` (script PowerShell)
 - Fichiers : `alwatan-YYYYMMDD-HHMMSS.sql` (+ zip uploads)
 - Conservation : 7 jours par défaut (`BACKUP_KEEP_DAYS` / `-KeepDays`)
+- La clé doit être branchée et conserver la lettre `D:` pendant les sauvegardes. Si elle est absente, la copie locale continue et un avertissement est enregistré.
 - Cloud : `BACKUP_CLOUD_ENABLED=1` + `BACKUP_CLOUD_PROVIDER=…` (à brancher plus tard)
 
 ## Verrou anti-suppression

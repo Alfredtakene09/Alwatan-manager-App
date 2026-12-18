@@ -55,7 +55,14 @@ import {
   saveEmployeePhoto,
   sendEmployeePhoto,
 } from "../lib/employee-photo.js";
-import { employeeSelect, serializeEmployee, redactEmployeeCompensation, isHiddenPlatformAdminEmployee, hiddenPlatformAdminEmployeeWhere } from "../lib/employee.js";
+import {
+  employeeSelect,
+  serializeEmployee,
+  redactEmployeeCompensation,
+  isHiddenPlatformAdminEmployee,
+  hiddenPlatformAdminEmployeeWhere,
+  hiddenPlatformAdminEmployeeWhereForRegistry,
+} from "../lib/employee.js";
 import {
   countEmployeesForJobTitle,
   serializeJobTitlesWithUsage,
@@ -95,6 +102,7 @@ import {
   salaryAdvanceInclude,
   serializeSalaryAdvance,
   sumPendingAdvancesByEmployee,
+  updateUndeductedSalaryAdvance,
 } from "../lib/salary-advances.js";
 import { applyValidatedOvertimeToPayroll, sumValidatedOvertimeByEmployee } from "../lib/doctor-overtime.js";
 import { applyPendingShareClaimsToPayroll } from "../lib/doctor-share-claims.js";
@@ -402,12 +410,15 @@ async function validateEmployeeForUser(
 router.get("/employees", requireModule("utilisateurs"), async (req, res) => {
   const unlinkedOnly = req.query.unlinked === "true";
   const activeOnly = req.query.active !== "false";
+  const includeAdminEmployees = req.query.includeAdminEmployees === "true";
 
   const employees = await prisma.employee.findMany({
     where: {
       ...(activeOnly ? { active: true } : {}),
       ...(unlinkedOnly ? { user: { is: null } } : {}),
-      ...hiddenPlatformAdminEmployeeWhere,
+      ...(includeAdminEmployees
+        ? hiddenPlatformAdminEmployeeWhereForRegistry(true)
+        : hiddenPlatformAdminEmployeeWhere),
     },
     orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
     select: employeeSelect,
@@ -415,7 +426,7 @@ router.get("/employees", requireModule("utilisateurs"), async (req, res) => {
 
   return res.json(
     employees
-      .filter((employee) => !isHiddenPlatformAdminEmployee(employee))
+      .filter((employee) => !isHiddenPlatformAdminEmployee(employee, { includeAdminEmployees }))
       .map((employee) =>
         redactEmployeeCompensation(
           serializeEmployee(employee),
@@ -1798,6 +1809,28 @@ router.post("/salary-advances", async (req, res) => {
     }
     throw error;
   }
+});
+
+router.put("/salary-advances/:id", async (req, res) => {
+  let body: z.infer<typeof salaryAdvanceSchema>;
+  try {
+    body = salaryAdvanceSchema.parse(req.body);
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ error: "Données invalides" });
+    }
+    throw error;
+  }
+
+  const result = await updateUndeductedSalaryAdvance(String(req.params.id), {
+    employeeId: body.employeeId,
+    amountFcfa: body.amountFcfa,
+    installmentFcfa: body.installmentFcfa ?? null,
+    businessDate: parseBusinessDate(body.businessDate),
+    comment: body.comment?.trim() || null,
+  });
+  if (result.status !== 200) return res.status(result.status).json({ error: result.error });
+  return res.json(serializeSalaryAdvance(result.row));
 });
 
 router.patch("/salary-advances/:id/cancel", async (req, res) => {

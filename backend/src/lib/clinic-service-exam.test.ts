@@ -2,11 +2,23 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ExamCatalogKind } from "@prisma/client";
 import {
+  clinicServiceFilterWhere,
   examCatalogVisibleForServiceWhere,
   examCatalogWhereForServiceTab,
 } from "./clinic-service-exam.js";
 
 describe("nomenclature examens par service", () => {
+  it("fusionne Imagerie et Radiologie pour filtrer les dossiers historiques", () => {
+    assert.deepEqual(clinicServiceFilterWhere("Imagerie"), {
+      OR: [
+        { service: { equals: "Imagerie", mode: "insensitive" } },
+        { service: { equals: "Radiologie", mode: "insensitive" } },
+        { service: { equals: "Radio", mode: "insensitive" } },
+      ],
+    });
+    assert.deepEqual(clinicServiceFilterWhere("Radiologie"), clinicServiceFilterWhere("Imagerie"));
+  });
+
   it("inclut Odonto/Radio/Écho même rattachés à un service (prescription)", () => {
     const where = examCatalogVisibleForServiceWhere(["svc-kine"]);
     const or = Array.isArray(where.OR) ? where.OR : [];

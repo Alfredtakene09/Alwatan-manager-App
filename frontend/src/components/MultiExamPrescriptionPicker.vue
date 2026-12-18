@@ -889,6 +889,12 @@ const operationServiceName = computed(() => {
   return specialtyServiceTabs.value.find((service) => service.id === serviceId)?.name?.trim() ?? ''
 })
 
+const ophthalmologyOperation = computed(() =>
+  foldOperationServiceName(
+    operationServiceName.value || cartOperationExam.value?.clinicServiceName || '',
+  ).includes('ophtalm'),
+)
+
 /** Libellé d’acte distinct du nom du service (sinon c’est seulement un prix libre). */
 const namedOperationLabel = computed(() => {
   const label = cartOperationLabel.value?.trim() ?? ''
@@ -1064,7 +1070,7 @@ const operationSharePreview = computed(() => {
   const formAssistantPct = assistantForm.value.withAssistant
     ? Math.min(99, Math.max(0, Math.round(Number(assistantForm.value.percent) || 0)))
     : 0
-  const assistantPct = operationWithoutAnesthetist.value
+  const assistantPct = operationWithoutAnesthetist.value || !assistantForm.value.withAssistant
     ? 0
     : Math.min(
         100,
@@ -1206,7 +1212,9 @@ function syncAssistantFormFromSelection() {
     : undefined
   const customDefault = !exam.anesthesiologistId && !!defaultName && !matchingAssistant
   assistantForm.value = {
-    withAssistant: hasAssistant || !!exam.anesthesiologistId || !!defaultName,
+    withAssistant:
+      !ophthalmologyOperation.value &&
+      (hasAssistant || !!exam.anesthesiologistId || !!defaultName),
     percent: String(exam.anesthesiologistPercent && exam.anesthesiologistPercent > 0
       ? exam.anesthesiologistPercent
       : DEFAULT_ASSISTANT_PERCENT),
@@ -1394,7 +1402,7 @@ watch([selectedOperationServiceId, surgeonDoctors], () => {
 })
 
 watch(
-  cartOperationExam,
+  [cartOperationExam, ophthalmologyOperation],
   () => {
     syncAssistantFormFromSelection()
   },

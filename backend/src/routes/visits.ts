@@ -180,6 +180,7 @@ router.use(requireAuth);
 const visitSchema = z.object({
   patientId: z.string(),
   doctorId: z.string().optional(),
+  service: z.string().trim().min(1).max(120).optional(),
   consultationAmountFcfa: z.number().int().min(0).optional(),
   reductionFcfa: z.number().int().min(0).optional(),
   weightKg: z.number().optional(),
@@ -950,11 +951,26 @@ router.post("/", requireModule("reception"), requireUiAction("reception.reconsul
       body.reductionFcfa ?? 0,
       patient.discountPercent,
     );
+    const requestedService = body.service?.trim();
+    const clinicService = await resolveActiveClinicServiceByName(
+      prisma,
+      requestedService || patient.service,
+    );
+    const serviceName = clinicService?.name ?? requestedService ?? patient.service;
     const doctorServiceId = body.doctorId
-      ? await resolveVisitClinicServiceId(body.doctorId, patient.service)
+      ? await resolveVisitClinicServiceId(body.doctorId, serviceName)
       : null;
 
     const visit = await prisma.$transaction(async (tx) => {
+      await tx.patient.update({
+        where: { id: patient.id },
+        data: {
+          active: true,
+          updatedById: req.user!.id,
+          ...(serviceName ? { service: serviceName } : {}),
+        },
+      });
+
       if (plan.action === "create" && plan.archiveVisitIds.length) {
         await archiveVisitsForReconsultation(tx, plan.archiveVisitIds);
       }
@@ -965,6 +981,7 @@ router.post("/", requireModule("reception"), requireUiAction("reception.reconsul
           data: {
             status: VisitStatus.WAITING_CONSULTATION,
             assignedDoctorId: body.doctorId,
+            ...(body.doctorId ? { assignedClinicServiceId: doctorServiceId } : {}),
             consultationFeeFcfa: billing.consultationAmountFcfa || undefined,
             reductionFcfa: billing.reductionFcfa,
             notes: body.notes,
@@ -1029,7 +1046,7 @@ router.post("/", requireModule("reception"), requireUiAction("reception.reconsul
           status: VisitStatus.WAITING_CONSULTATION,
           createdById: req.user!.id,
           assignedDoctorId: body.doctorId,
-          ...(doctorServiceId ? { assignedClinicServiceId: doctorServiceId } : {}),
+          ...(body.doctorId ? { assignedClinicServiceId: doctorServiceId } : {}),
           consultationFeeFcfa: billing.consultationAmountFcfa || undefined,
           reductionFcfa: billing.reductionFcfa,
           notes: body.notes,
@@ -1576,8 +1593,12 @@ async function syncReceptionOperationCase(
   if (surgeonPercent + assistantPercent > 100) {
     assistantPercent = Math.max(0, 100 - surgeonPercent);
   }
-  const assistantId = assistant?.anesthesiologistId?.trim() || null;
-  const assistantName = assistant?.anesthesiologistName?.trim() || null;
+  const assistantId =
+    assistant?.anesthesiologistId?.trim() ||
+    (assistant ? null : intervention.anesthesiologistId);
+  const assistantName =
+    assistant?.anesthesiologistName?.trim() ||
+    (assistant ? null : intervention.anesthesiologistName);
   if (assistantId || (assistantName && assistantPercent > 0)) {
     await assertRegisteredOperationAssistant(tx, {
       userId: assistantId,
@@ -1585,7 +1606,7 @@ async function syncReceptionOperationCase(
     });
   }
 
-  if (assistant) {
+  if (assistant && assistantPercent > 0) {
     intervention = await tx.interventionType.update({
       where: { id: intervention.id },
       data: {
@@ -1611,6 +1632,8 @@ async function syncReceptionOperationCase(
       totalCostFcfa: shares.totalCostFcfa,
       surgeonShareFcfa: shares.surgeonShareFcfa,
       surgeonPercent,
+      anesthesiologistId: assistantPercent > 0 ? assistantId : null,
+      anesthesiologistPercent: assistantPercent,
       clinicShareFcfa: shares.clinicShareFcfa,
       status: SurgeryStatus.NOTIFIED,
     },
@@ -1621,6 +1644,8 @@ async function syncReceptionOperationCase(
       totalCostFcfa: shares.totalCostFcfa,
       surgeonShareFcfa: shares.surgeonShareFcfa,
       surgeonPercent,
+      anesthesiologistId: assistantPercent > 0 ? assistantId : null,
+      anesthesiologistPercent: assistantPercent,
       clinicShareFcfa: shares.clinicShareFcfa,
       status: SurgeryStatus.NOTIFIED,
     },

@@ -568,8 +568,12 @@ async function loadEmployees() {
   loading.value = true
   message.value = ''
   try {
-    const { data } = await api.get<Employee[]>(`${apiBase.value}/employees`, { params: { active: false } })
-    employees.value = data.filter((employee) => !isHiddenPlatformAdminEmployee(employee))
+    const { data } = await api.get<Employee[]>(`${apiBase.value}/employees`, {
+      params: { active: false, includeAdminEmployees: true },
+    })
+    employees.value = data.filter(
+      (employee) => !isHiddenPlatformAdminEmployee(employee, { includeAdminEmployees: true }),
+    )
   } catch {
     employees.value = []
     message.value = 'Impossible de charger les employés.'

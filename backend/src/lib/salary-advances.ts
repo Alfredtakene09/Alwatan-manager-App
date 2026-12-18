@@ -23,6 +23,81 @@ export type SalaryAdvanceRow = Prisma.SalaryAdvanceGetPayload<{
   include: typeof salaryAdvanceInclude;
 }>;
 
+export function canEditSalaryAdvance(
+  row: Pick<SalaryAdvanceRow, "status" | "amountFcfa" | "remainingFcfa">,
+) {
+  return row.status === SalaryAdvanceStatus.PENDING && row.remainingFcfa === row.amountFcfa;
+}
+
+export type SalaryAdvanceUpdateResult =
+  | { status: 200; row: SalaryAdvanceRow }
+  | { status: 400 | 404 | 409; error: string };
+
+export async function updateUndeductedSalaryAdvance(
+  id: string,
+  input: {
+    employeeId: string;
+    amountFcfa: number;
+    installmentFcfa: number | null;
+    businessDate: Date;
+    comment: string | null;
+  },
+): Promise<SalaryAdvanceUpdateResult> {
+  if (input.installmentFcfa != null && input.installmentFcfa > input.amountFcfa) {
+    return {
+      status: 400,
+      error: "La tranche mensuelle ne peut pas dépasser le montant total de l'avance.",
+    };
+  }
+
+  const row = await prisma.salaryAdvance.findUnique({ where: { id } });
+  if (!row) return { status: 404, error: "Avance introuvable" };
+  if (!canEditSalaryAdvance(row)) {
+    return {
+      status: 409,
+      error: "Seules les avances en attente et non déduites peuvent être modifiées.",
+    };
+  }
+
+  const employee = await prisma.employee.findUnique({
+    where: { id: input.employeeId },
+    select: { id: true, active: true },
+  });
+  if (!employee) return { status: 404, error: "Employé introuvable" };
+  if (!employee.active) return { status: 400, error: "Cet employé est inactif." };
+
+  const updated = await prisma.salaryAdvance.updateMany({
+    where: {
+      id: row.id,
+      status: SalaryAdvanceStatus.PENDING,
+      amountFcfa: row.amountFcfa,
+      remainingFcfa: row.amountFcfa,
+      updatedAt: row.updatedAt,
+    },
+    data: {
+      employeeId: input.employeeId,
+      amountFcfa: input.amountFcfa,
+      remainingFcfa: input.amountFcfa,
+      installmentFcfa: input.installmentFcfa,
+      businessDate: input.businessDate,
+      comment: input.comment,
+    },
+  });
+  if (!updated.count) {
+    return {
+      status: 409,
+      error: "Cette avance a été déduite ou modifiée. Rechargez la liste avant de réessayer.",
+    };
+  }
+
+  const updatedRow = await prisma.salaryAdvance.findUnique({
+    where: { id: row.id },
+    include: salaryAdvanceInclude,
+  });
+  if (!updatedRow) return { status: 404, error: "Avance introuvable" };
+  return { status: 200, row: updatedRow };
+}
+
 const STATUS_LABELS: Record<SalaryAdvanceStatus, string> = {
   PENDING: "En attente de déduction",
   DEDUCTED: "Déduite en paie",
