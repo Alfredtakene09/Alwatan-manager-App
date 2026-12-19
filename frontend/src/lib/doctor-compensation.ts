@@ -253,9 +253,9 @@ export function isKinesitherapieServiceName(name?: string | null) {
   )
 }
 
-/** Prix d’une séance : tarif de la fiche médecin, sinon tarif catalogue par défaut. */
-export function defaultKineSessionPriceForDoctor(doctor?: DoctorOption | null) {
-  return defaultConsultationAmountForDoctor(doctor) || 5000
+/** Tarif fixe par séance de kinésithérapie, indépendant du tarif de consultation du médecin. */
+export function defaultKineSessionPriceForDoctor(_doctor?: DoctorOption | null) {
+  return 5000
 }
 
 export function isGeneralSurgeryServiceName(name?: string | null) {

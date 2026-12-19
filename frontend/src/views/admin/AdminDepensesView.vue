@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowLeft, Wallet, Plus, Pencil, ListOrdered, Search, Trash2, ArrowDownLeft, ArrowUpRight } from '@lucide/vue'
+import { ArrowLeft, Wallet, Plus, Pencil, ListOrdered, Search, Trash2, ArrowDownLeft, ArrowUpRight, Receipt } from '@lucide/vue'
 import api from '@/api/client'
 import { canAccessModule, formatFcfa } from '@/lib/roles'
 import type { AdminExpenseRow } from '@/lib/admin-dashboard'
@@ -25,6 +25,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useAppI18n } from '@/i18n/useAppI18n'
 import { confirmAppModal, showApiErrorModal } from '@/lib/api-modal-helper'
 import { translateTemplate } from '@/lib/dashboard-i18n'
+import { summarizeAdminExpenseFlows } from '@/lib/admin-expense-flow-summary'
 
 type SectionId = 'liste' | 'indices'
 type ListFilter = 'range' | 'all' | 'month'
@@ -246,24 +247,19 @@ const expensePeriodLabel = computed(() => {
 })
 
 /** Totaux de la liste affichée : période, type et recherche appliqués, lignes rejetées exclues. */
-const flowTotals = computed(() => {
-  const totals = { entreeFcfa: 0, entreeCount: 0, sortieFcfa: 0, sortieCount: 0 }
-  for (const row of filteredRows.value) {
-    if (row.status === 'REJECTED') continue
-    if (row.flow === 'ENTREE') {
-      totals.entreeFcfa += row.amountFcfa
-      totals.entreeCount += 1
-    } else {
-      totals.sortieFcfa += row.amountFcfa
-      totals.sortieCount += 1
-    }
-  }
-  return totals
-})
+const flowTotals = computed(() => summarizeAdminExpenseFlows(filteredRows.value))
 
 const expenseExportColumns: ExportColumn<AdminExpenseRow>[] = [
   { header: 'Date', value: (row) => formatShortDate(row.date), widthWeight: 1.4 },
-  { header: 'Type', value: (row) => (row.flow === 'ENTREE' ? 'Entrée' : 'Sortie') },
+  {
+    header: 'Type',
+    value: (row) =>
+      row.flow === 'ENTREE'
+        ? uiText('Entrée')
+        : row.purchase
+          ? uiText('Facture pharmacie')
+          : uiText('Sortie normale'),
+  },
   { header: 'Description', value: (row) => row.description },
   { header: 'Montant', value: (row) => formatFcfa(row.amountFcfa), widthWeight: 1.4 },
   { header: 'Commentaire', value: (row) => row.comment?.trim() || '—' },
@@ -280,12 +276,25 @@ function expenseExportShared() {
   return {
     orientation: 'landscape' as const,
     captionRows: [
-      { label: 'Période', value: expensePeriodLabel.value },
+      { label: uiText('Période'), value: expensePeriodLabel.value },
       ...(flowFilter.value !== 'SORTIE'
-        ? [{ label: 'Total des entrées', value: formatFcfa(flowTotals.value.entreeFcfa) }]
+        ? [{ label: uiText('Total des entrées'), value: formatFcfa(flowTotals.value.entreeFcfa) }]
         : []),
       ...(flowFilter.value !== 'ENTREE'
-        ? [{ label: 'Total des sorties', value: formatFcfa(flowTotals.value.sortieFcfa) }]
+        ? [
+            {
+              label: uiText('Factures pharmacie'),
+              value: `${formatFcfa(flowTotals.value.pharmacyInvoiceFcfa)} (${flowTotals.value.pharmacyInvoiceCount})`,
+            },
+            {
+              label: uiText('Sorties normales'),
+              value: `${formatFcfa(flowTotals.value.normalSortieFcfa)} (${flowTotals.value.normalSortieCount})`,
+            },
+            {
+              label: uiText('Total des sorties'),
+              value: `${formatFcfa(flowTotals.value.sortieFcfa)} (${flowTotals.value.sortieCount})`,
+            },
+          ]
         : []),
     ],
   }
@@ -450,9 +459,15 @@ onMounted(() => {
             </div>
             <div v-if="flowFilter !== 'ENTREE'" class="flow-total flow-total--out">
               <ArrowUpRight :size="16" class="flow-total__icon" />
-              <span class="flow-total__label">{{ uiText('Total des sorties') }}</span>
-              <strong class="flow-total__amount">{{ formatFcfa(flowTotals.sortieFcfa) }}</strong>
-              <span class="flow-total__count">({{ flowTotals.sortieCount }})</span>
+              <span class="flow-total__label">{{ uiText('Sorties normales') }}</span>
+              <strong class="flow-total__amount">{{ formatFcfa(flowTotals.normalSortieFcfa) }}</strong>
+              <span class="flow-total__count">({{ flowTotals.normalSortieCount }})</span>
+            </div>
+            <div v-if="flowFilter !== 'ENTREE'" class="flow-total flow-total--pharmacy">
+              <Receipt :size="16" class="flow-total__icon" />
+              <span class="flow-total__label">{{ uiText('Factures pharmacie') }}</span>
+              <strong class="flow-total__amount">{{ formatFcfa(flowTotals.pharmacyInvoiceFcfa) }}</strong>
+              <span class="flow-total__count">({{ flowTotals.pharmacyInvoiceCount }})</span>
             </div>
           </div>
         </div>
@@ -591,6 +606,12 @@ onMounted(() => {
   background: #fef2f2;
   border-color: #fecaca;
   color: #b91c1c;
+}
+
+.flow-total--pharmacy {
+  background: #fff7ed;
+  border-color: #fed7aa;
+  color: #c2410c;
 }
 
 .flow-total__label {

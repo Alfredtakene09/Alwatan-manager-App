@@ -30,6 +30,24 @@ export function paidPayrollWhereBetween(from: Date, to: Date): Prisma.EmployeePa
   return { status: PayrollStatus.PAID, paidAt: { gte: from, lt: to } };
 }
 
+export function paidPayrollForPayrollMonthsWhere(
+  from: Date,
+  to: Date,
+): Prisma.EmployeePayrollWhereInput {
+  return {
+    status: PayrollStatus.PAID,
+    OR: payrollMonthsStartingIn(from, to).map(({ year, month }) => ({ year, month })),
+  };
+}
+
+export async function sumPaidPayrollForPayrollMonthsBetween(from: Date, to: Date) {
+  const payrolls = await prisma.employeePayroll.findMany({
+    where: paidPayrollForPayrollMonthsWhere(from, to),
+    select: { grossFcfa: true, primeFcfa: true, advanceDeductionFcfa: true },
+  });
+  return payrolls.reduce((sum, row) => sum + paidPayrollNetFcfa(row), 0);
+}
+
 /**
  * Sorties liées aux salaires sur la période, pour le bénéfice net :
  * - paies versées, au net, à leur date effective de paiement ;

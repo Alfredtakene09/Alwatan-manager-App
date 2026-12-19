@@ -111,6 +111,13 @@ export function calculateNetPeriodFinance(input: {
     - input.pharmacyCostFcfa - input.payrollFcfa - input.doctorSharesCashFcfa;
 }
 
+export function splitExpenseTotals(totalExpensesFcfa: number, pharmacyPurchasesFcfa: number) {
+  return {
+    pharmacyPurchasesFcfa,
+    otherExpensesFcfa: totalExpensesFcfa - pharmacyPurchasesFcfa,
+  };
+}
+
 /**
  * Bénéfice net d'une période, commun à tous les tableaux de bord :
  * recettes (prestations + pharmacie) + entrées du module Dépenses

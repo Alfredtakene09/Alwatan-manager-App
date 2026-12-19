@@ -6,6 +6,8 @@ export type FinancialKpis = {
   entriesMonthFcfa?: number
   /** Sorties validées du module Dépenses seules (hors paie et parts médecins). */
   expensesModuleFcfa?: number
+  pharmacyPurchasesFcfa?: number
+  otherExpensesFcfa?: number
   netMonthFcfa: number
   netChangePercent: number
   netIncompleteCostLinesCount: number
@@ -16,6 +18,7 @@ export type FinancialKpis = {
   payrollMonthFcfa: number
   payrollChangePercent: number
   payrollSalariesFcfa?: number
+  payrollSalariesChangePercent?: number
   payrollAdvancesFcfa?: number
   doctorSharesReceivedFcfa?: number
   doctorSharesChangePercent?: number

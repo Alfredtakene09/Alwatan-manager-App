@@ -117,7 +117,7 @@ const kpiRows = computed(() => {
     { label: 'Recettes', value: formatFcfa(k.value.revenueMonthFcfa) },
     { label: 'Dépenses', value: formatFcfa(k.value.expensesMonthFcfa) },
     { label: 'Bénéfice net', value: formatFcfa(k.value.netMonthFcfa) },
-    { label: 'Salaires versés', value: formatFcfa(k.value.payrollMonthFcfa) },
+    { label: 'Salaires versés', value: formatFcfa(k.value.payrollSalariesFcfa ?? 0) },
   ]
 })
 
@@ -192,7 +192,7 @@ onMounted(loadFinances)
         <UiStatCard mini label="Recettes" :value="formatFcfa(k.revenueMonthFcfa)" :icon="Banknote" variant="green" />
         <UiStatCard mini label="Dépenses" :value="formatFcfa(k.expensesMonthFcfa)" :icon="TrendingDown" variant="rose" />
         <UiStatCard mini label="Bénéfice net" :value="formatFcfa(k.netMonthFcfa)" :icon="TrendingUp" variant="blue" />
-        <UiStatCard mini label="Salaires versés" :value="formatFcfa(k.payrollMonthFcfa)" :icon="Users" variant="amber" />
+        <UiStatCard mini label="Salaires versés" :value="formatFcfa(k.payrollSalariesFcfa ?? 0)" :icon="Users" variant="amber" />
       </div>
 
       <section class="charts-grid">

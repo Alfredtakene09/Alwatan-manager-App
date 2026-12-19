@@ -9,7 +9,11 @@ import { prisma } from "./db.js";
 import { toBusinessDateBound } from "./cash-shift.js";
 import { labsPendingApprovalWhere } from "./lab-notes.js";
 import { startOfDay, sumCollectedBreakdown } from "./revenue-stats.js";
-import { sumPeriodFinance, type PeriodFinance } from "./period-finance.js";
+import {
+  splitExpenseTotals,
+  sumPeriodFinance,
+  type PeriodFinance,
+} from "./period-finance.js";
 import { type OperationCategory } from "./operation-register.js";
 import { loadRegisteredOperations } from "./registered-operations.js";
 import {
@@ -19,7 +23,10 @@ import {
   payrollCountedWhere,
   payrollPeriodBounds,
 } from "./admin-payroll.js";
-import { sumPayrollOutflowBetween } from "./payroll-outflow.js";
+import {
+  sumPaidPayrollForPayrollMonthsBetween,
+  sumPayrollOutflowBetween,
+} from "./payroll-outflow.js";
 import { sumSettledDoctorSharesBetween } from "./doctor-share-cash.js";
 
 export type MonthPeriod = { year: number; month: number };
@@ -352,6 +359,8 @@ export type FinancialKpis = {
   entriesMonthFcfa: number;
   /** Sorties validées du module Dépenses seules (hors paie et parts médecins). */
   expensesModuleFcfa: number;
+  pharmacyPurchasesFcfa: number;
+  otherExpensesFcfa: number;
   netMonthFcfa: number;
   netChangePercent: number;
   netIncompleteCostLinesCount: number;
@@ -362,6 +371,7 @@ export type FinancialKpis = {
   payrollMonthFcfa: number;
   payrollChangePercent: number;
   payrollSalariesFcfa: number;
+  payrollSalariesChangePercent: number;
   payrollAdvancesFcfa: number;
   doctorSharesReceivedFcfa: number;
   doctorSharesChangePercent: number;
@@ -374,6 +384,8 @@ function financialKpisFrom(
   prev: PeriodFinance,
   currentDoctorShares: Awaited<ReturnType<typeof sumSettledDoctorSharesBetween>>,
   prevDoctorShares: Awaited<ReturnType<typeof sumSettledDoctorSharesBetween>>,
+  currentPayrollMonthSalariesFcfa: number,
+  previousPayrollMonthSalariesFcfa: number,
 ): FinancialKpis {
   return {
     revenueMonthFcfa: current.revenueFcfa,
@@ -382,6 +394,7 @@ function financialKpisFrom(
     expensesChangePercent: percentChange(current.outflowsFcfa, prev.outflowsFcfa),
     entriesMonthFcfa: current.entriesFcfa,
     expensesModuleFcfa: current.chargesFcfa,
+    ...splitExpenseTotals(current.chargesFcfa, current.pharmacyPurchasesFcfa),
     netMonthFcfa: current.netFcfa,
     netChangePercent: percentChange(current.netFcfa, prev.netFcfa),
     netIncompleteCostLinesCount: current.incompleteCostLinesCount,
@@ -390,7 +403,11 @@ function financialKpisFrom(
     netPreviousUncertain: prev.incompleteCostLinesCount > 0 || prev.estimatedCostLinesCount > 0 || prev.estimatedDoctorSharesCount > 0,
     payrollMonthFcfa: current.payrollFcfa,
     payrollChangePercent: percentChange(current.payrollFcfa, prev.payrollFcfa),
-    payrollSalariesFcfa: current.payrollSalariesFcfa,
+    payrollSalariesFcfa: currentPayrollMonthSalariesFcfa,
+    payrollSalariesChangePercent: percentChange(
+      currentPayrollMonthSalariesFcfa,
+      previousPayrollMonthSalariesFcfa,
+    ),
     payrollAdvancesFcfa: current.payrollAdvancesFcfa,
     doctorSharesReceivedFcfa: currentDoctorShares.totalFcfa,
     doctorSharesChangePercent: percentChange(
@@ -421,14 +438,29 @@ export async function buildFinancialKpis(
         return { from: bounds.start, toExclusive: bounds.end };
       })();
 
-  const [current, prev, currentDoctorShares, prevDoctorShares] =
-    await Promise.all([
-      sumPeriodFinance(currentBounds.start, currentBounds.end),
-      sumPeriodFinance(prevRange.from, prevRange.toExclusive),
-      sumSettledDoctorSharesBetween(currentBounds.start, currentBounds.end),
-      sumSettledDoctorSharesBetween(prevRange.from, prevRange.toExclusive),
-    ]);
-  return financialKpisFrom(current, prev, currentDoctorShares, prevDoctorShares);
+  const [
+    current,
+    prev,
+    currentDoctorShares,
+    prevDoctorShares,
+    currentPayrollMonthSalariesFcfa,
+    previousPayrollMonthSalariesFcfa,
+  ] = await Promise.all([
+    sumPeriodFinance(currentBounds.start, currentBounds.end),
+    sumPeriodFinance(prevRange.from, prevRange.toExclusive),
+    sumSettledDoctorSharesBetween(currentBounds.start, currentBounds.end),
+    sumSettledDoctorSharesBetween(prevRange.from, prevRange.toExclusive),
+    sumPaidPayrollForPayrollMonthsBetween(currentBounds.start, currentBounds.end),
+    sumPaidPayrollForPayrollMonthsBetween(prevRange.from, prevRange.toExclusive),
+  ]);
+  return financialKpisFrom(
+    current,
+    prev,
+    currentDoctorShares,
+    prevDoctorShares,
+    currentPayrollMonthSalariesFcfa,
+    previousPayrollMonthSalariesFcfa,
+  );
 }
 
 export async function buildAdminDashboardOverview(range?: DashboardDateRange) {
@@ -587,6 +619,11 @@ export async function buildAdminDashboardOverview(range?: DashboardDateRange) {
   }
 
   const payrollPaidCount = payrollRows.filter((row) => row.status === PayrollStatus.PAID).length;
+  const [currentPayrollMonthSalariesFcfa, previousPayrollMonthSalariesFcfa] =
+    await Promise.all([
+      sumPaidPayrollForPayrollMonthsBetween(currentBounds.start, currentBounds.end),
+      sumPaidPayrollForPayrollMonthsBetween(prevBounds.start, prevBounds.end),
+    ]);
 
   const CATEGORY_LABELS: Record<ClinicExpenseCategory, string> = {
     FOURNITURES: "Fournitures",
@@ -608,6 +645,8 @@ export async function buildAdminDashboardOverview(range?: DashboardDateRange) {
       prev,
       currentDoctorShares,
       prevDoctorShares,
+      currentPayrollMonthSalariesFcfa,
+      previousPayrollMonthSalariesFcfa,
     ),
     period: {
       from: resolved.fromIso,

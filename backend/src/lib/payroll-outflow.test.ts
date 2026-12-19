@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { paidPayrollNetFcfa, paidPayrollWhereBetween, payrollMonthsStartingIn } from "./payroll-outflow.js";
+import {
+  paidPayrollForPayrollMonthsWhere,
+  paidPayrollNetFcfa,
+  paidPayrollWhereBetween,
+  payrollMonthsStartingIn,
+} from "./payroll-outflow.js";
 
 describe("sorties salaires du tableau de bord", () => {
   it("rattache un mois complet à son mois de paie", () => {
@@ -39,5 +44,12 @@ describe("sorties salaires du tableau de bord", () => {
       status: "PAID",
       paidAt: { gte: from, lt: to },
     });
+  });
+
+  it("filtre la carte des salaires par mois de paie, pas par date de versement", () => {
+    assert.deepEqual(
+      paidPayrollForPayrollMonthsWhere(new Date(2026, 11, 1), new Date(2026, 11, 19)),
+      { status: "PAID", OR: [{ year: 2026, month: 12 }] },
+    );
   });
 });

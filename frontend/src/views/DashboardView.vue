@@ -156,15 +156,20 @@ const summaryStats = computed((): SummaryStat[] => {
     },
     {
       id: 'expenses',
-      label: '',
-      value: translateTemplate('Sortie : {amount}', {
-        amount: formatFcfaShort(k.expensesModuleFcfa ?? k.expensesMonthFcfa),
-      }),
+      label: translateDashboardLabel('Autres dépenses'),
+      value: formatFcfa(k.otherExpensesFcfa ?? 0),
       icon: TrendingDown,
       variant: 'rose',
       detail: translateTemplate('Entrée : {amount}', {
         amount: formatFcfaShort(k.entriesMonthFcfa ?? 0),
       }),
+    },
+    {
+      id: 'pharmacy-expenses',
+      label: translateDashboardLabel('Dépenses pharmacie'),
+      value: formatFcfa(k.pharmacyPurchasesFcfa ?? 0),
+      icon: Wallet,
+      variant: 'amber',
     },
     {
       id: 'net',
@@ -179,14 +184,17 @@ const summaryStats = computed((): SummaryStat[] => {
     {
       id: 'payroll',
       label: translateDashboardLabel('Salaires versés'),
-      value: formatFcfa(k.payrollMonthFcfa),
+      value: formatFcfa(k.payrollSalariesFcfa ?? 0),
       icon: Users,
       variant: 'violet',
       trend: [
-        translateTemplate('dont avances {amount}', {
+        translateTemplate('Avances versées : {amount}', {
           amount: formatFcfa(k.payrollAdvancesFcfa ?? 0),
         }),
-        formatTrendPercentLocalized(k.payrollChangePercent, !isFullMonthRange.value),
+        formatTrendPercentLocalized(
+          k.payrollSalariesChangePercent ?? 0,
+          !isFullMonthRange.value,
+        ),
       ].join(' · '),
     },
   ]
@@ -446,8 +454,10 @@ function dashboardExportPayload() {
 
   const kpiRows: DashboardExportRow[] = summaryStats.value.map((card) => ({
     label: card.label ? String(card.label) : String(card.value),
-    value: card.detail ? String(card.detail) : String(card.value),
-    extra: evolutionTextForExport(card.trend ? String(card.trend) : ''),
+    value: String(card.value),
+    extra: evolutionTextForExport(
+      [card.detail, card.trend].filter(Boolean).map(String).join(' · '),
+    ),
   }))
   if (kpiRows.length) {
     sections.push({
@@ -486,6 +496,31 @@ function dashboardExportPayload() {
   }))
   if (expenseRows.length) {
     sections.push({ title: uiText('Dépenses par catégorie'), columns: amountColumns, rows: expenseRows })
+  }
+
+  const financialKpis =
+    gestionnaireOverview.value?.financialKpis ?? overview.value?.financialKpis
+  if (financialKpis) {
+    sections.push({
+      title: uiText('Dépenses pharmacie et autres'),
+      columns: amountColumns,
+      rows: [
+        {
+          label: uiText('Dépenses pharmacie'),
+          value: formatFcfa(financialKpis.pharmacyPurchasesFcfa ?? 0),
+        },
+        {
+          label: uiText('Autres dépenses'),
+          value: formatFcfa(financialKpis.otherExpensesFcfa ?? 0),
+        },
+      ],
+      totalsRows: [
+        {
+          label: uiText('Total'),
+          value: formatFcfa(financialKpis.expensesModuleFcfa ?? 0),
+        },
+      ],
+    })
   }
 
   const operationSections: Array<{ title: string; group: OperationGroup }> = [
