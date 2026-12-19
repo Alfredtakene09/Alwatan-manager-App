@@ -78,6 +78,7 @@ import {
 import { computeInterventionCostShares } from "../lib/surgery-cost-shares.js";
 import { ensureVisitPatientMergedByPhone } from "../lib/merge-patients.js";
 import { voidReplacedExamPayments } from "../lib/void-replaced-exam-payment.js";
+import { stripOphthalmologyCatalogAnesthetist } from "../lib/ophthalmology-anesthetist.js";
 import { requireAuth, requireModule } from "../middleware/auth.js";
 
 const DEFAULT_SURGEON_PERCENT = 70;
@@ -253,6 +254,11 @@ async function syncPrescribedProcedures(
           active: true,
         },
       });
+    }
+
+    // Ophtalmologie : jamais l'anesthésiste du catalogue par défaut.
+    if (await stripOphthalmologyCatalogAnesthetist(tx, intervention.id)) {
+      intervention = await tx.interventionType.findUniqueOrThrow({ where: { id: intervention.id } });
     }
 
     let assistantPercent = intervention.anesthesiologistPercent;

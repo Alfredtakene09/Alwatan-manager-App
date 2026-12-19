@@ -4,10 +4,18 @@ import {
   hasOperationAnesthetist,
   isAnesthetistExemptOperation,
   isAnesthetistOptionalService,
+  isOphthalmologyService,
   operationAnesthetistError,
 } from "./operation-anesthetist.js";
 
 describe("anesthésiste obligatoire sur une opération", () => {
+  it("repère l'Ophtalmologie (pas d'anesthésiste par défaut)", () => {
+    assert.equal(isOphthalmologyService("Ophtalmologie"), true);
+    assert.equal(isOphthalmologyService("OPHTALMOLOGIE"), true);
+    assert.equal(isOphthalmologyService("Odontologie"), false);
+    assert.equal(isOphthalmologyService(null), false);
+  });
+
   it("exempte Ophtalmologie et Odontologie, accents et casse ignorés", () => {
     assert.equal(isAnesthetistOptionalService("Ophtalmologie"), true);
     assert.equal(isAnesthetistOptionalService("ODONTOLOGIE"), true);

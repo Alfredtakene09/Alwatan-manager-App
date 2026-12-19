@@ -27,6 +27,7 @@ import {
   examCatalogWhereForServiceTab,
 } from "../lib/clinic-service-exam.js";
 import { ensureLabPanelLinkedToExam } from "../lib/exam-lab-panel.js";
+import { stripOphthalmologyCatalogAnesthetist } from "../lib/ophthalmology-anesthetist.js";
 import { requireAuth, requireModule } from "../middleware/auth.js";
 
 const router = Router();
@@ -774,6 +775,7 @@ router.post("/operations", async (req, res) => {
       },
       include: interventionInclude,
     });
+    await stripOphthalmologyCatalogAnesthetist(prisma, item.id);
 
     const surgeonIds = await resolveAuthorizedSurgeonIds(
       body.surgeonIds?.length ? body.surgeonIds : surgeon.surgeonId ? [surgeon.surgeonId] : [],
@@ -879,6 +881,7 @@ router.put("/operations/:id", async (req, res) => {
       },
       include: interventionInclude,
     });
+    const strippedAnesthetist = await stripOphthalmologyCatalogAnesthetist(prisma, item.id);
 
     if (body.surgeonIds !== undefined || surgeon?.surgeonId) {
       const nextPrimary =
@@ -894,7 +897,11 @@ router.put("/operations/:id", async (req, res) => {
       await syncInterventionAuthorizedSurgeons(item.id, surgeonIds);
     }
 
-    if (body.surgeonPercent !== undefined || body.anesthesiologistPercent !== undefined) {
+    if (
+      strippedAnesthetist ||
+      body.surgeonPercent !== undefined ||
+      body.anesthesiologistPercent !== undefined
+    ) {
       await recalculateSurgeriesForIntervention(item.id);
     }
 

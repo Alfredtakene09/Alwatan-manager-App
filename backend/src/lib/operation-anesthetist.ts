@@ -17,6 +17,11 @@ export function isAnesthetistOptionalService(serviceName: string | null | undefi
   return ANESTHETIST_OPTIONAL_SERVICE_KEYS.some((key) => folded.includes(key));
 }
 
+/** Ophtalmologie : pas d'anesthésiste par défaut (seulement s'il est choisi sur la fiche). */
+export function isOphthalmologyService(serviceName: string | null | undefined) {
+  return foldServiceName(serviceName).includes("ophtalm");
+}
+
 /** Opérations sans anesthésiste du tout (repérées par leur nom). */
 const ANESTHETIST_EXEMPT_OPERATION_KEYS = ["accouchement"];
 

@@ -263,11 +263,17 @@ export function isGeneralSurgeryServiceName(name?: string | null) {
   return folded.includes('chirurgie') && folded.includes('general')
 }
 
-/** Chirurgie générale : l’anesthésiste reste hors du champ Médecin. */
-export function withoutAnesthetistForGeneralSurgery<
+export function isOphthalmologyServiceName(name?: string | null) {
+  return foldStaffLabel(name).includes('ophtalm')
+}
+
+/** Chirurgie générale et Ophtalmologie : l’anesthésiste reste hors du champ Médecin. */
+export function withoutAnesthetistInDoctorField<
   T extends { jobTitle?: string | null; specialty?: string | null },
 >(doctors: T[], serviceName: string | null | undefined): T[] {
-  if (!isGeneralSurgeryServiceName(serviceName)) return doctors
+  if (!isGeneralSurgeryServiceName(serviceName) && !isOphthalmologyServiceName(serviceName)) {
+    return doctors
+  }
   return doctors.filter((doctor) => !isAnesthetistDoctor(doctor))
 }
 

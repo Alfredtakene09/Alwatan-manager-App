@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { isAnesthetistExemptOperation, operationAnesthetistError } from "../lib/operation-anesthetist.js";
+import { stripOphthalmologyCatalogAnesthetist } from "../lib/ophthalmology-anesthetist.js";
 import { z } from "zod";
 import { ConsultationQuotaMode, InterventionCategory, InvoiceStatus, InvoiceType, PatientCategory, Prisma, SurgeryStatus, UserRole, VisitStatus } from "@prisma/client";
 import { prisma } from "../lib/db.js";
@@ -1560,6 +1561,11 @@ async function syncReceptionOperationCase(
         active: true,
       },
     });
+  }
+
+  // Ophtalmologie : jamais l'anesthésiste du catalogue par défaut.
+  if (await stripOphthalmologyCatalogAnesthetist(tx, intervention.id)) {
+    intervention = await tx.interventionType.findUniqueOrThrow({ where: { id: intervention.id } });
   }
 
   const surgeonUser = await tx.user.findUnique({

@@ -6,7 +6,7 @@ import { confirmAppModal, showDuplicateModalFromError } from '@/lib/api-modal-he
 import { formatFcfa, fullName } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth'
 import { clinicPercentFromSplits, validateInterventionPercents } from '@/lib/intervention-splits'
-import { withoutAnesthetistForGeneralSurgery } from '@/lib/doctor-compensation'
+import { isOphthalmologyServiceName, withoutAnesthetistInDoctorField } from '@/lib/doctor-compensation'
 import { OPERATION_KIND_CONFIG } from '@/lib/exam-catalog-kinds'
 import { invalidateExamCatalogCache } from '@/lib/exam-catalog'
 import { isLegacyEmiratesTariffLabel } from '@/i18n/translate'
@@ -78,7 +78,7 @@ const clinicServices = ref<ClinicServiceOption[]>([])
 const surgeonDoctors = computed(() => {
   const serviceName =
     clinicServices.value.find((service) => service.id === newItem.value.clinicServiceId)?.name ?? ''
-  const filtered = withoutAnesthetistForGeneralSurgery(doctors.value, serviceName)
+  const filtered = withoutAnesthetistInDoctorField(doctors.value, serviceName)
   const currentId = newItem.value.surgeonId
   if (currentId && !filtered.some((doctor) => doctor.id === currentId)) {
     const current = doctors.value.find((doctor) => doctor.id === currentId)
@@ -173,8 +173,17 @@ const serviceFilterCountLabel = computed(() => {
 })
 
 const surgeonPercentValue = computed(() => Number(newItem.value.surgeonPercent) || 0)
+/** Ophtalmologie : pas d'anesthésiste par défaut sur la fiche du catalogue. */
+const ophthalmologyItem = computed(() =>
+  isOphthalmologyServiceName(
+    clinicServices.value.find((service) => service.id === newItem.value.clinicServiceId)?.name,
+  ),
+)
+const catalogWithAnesthesiologist = computed(
+  () => newItem.value.withAnesthesiologist && !ophthalmologyItem.value,
+)
 const anesthesiologistPercentValue = computed(() =>
-  newItem.value.withAnesthesiologist ? Number(newItem.value.anesthesiologistPercent) || 0 : 0,
+  catalogWithAnesthesiologist.value ? Number(newItem.value.anesthesiologistPercent) || 0 : 0,
 )
 const clinicPercentPreview = computed(() =>
   clinicPercentFromSplits(surgeonPercentValue.value, anesthesiologistPercentValue.value),
@@ -531,7 +540,7 @@ function buildOperationPayload() {
   const label = newItem.value.label.trim()
   const surgeonPercentRaw = newItem.value.surgeonPercent.trim()
   const surgeonPercent = surgeonPercentRaw === '' ? null : Number(surgeonPercentRaw)
-  const anesthesiologistPercent = newItem.value.withAnesthesiologist
+  const anesthesiologistPercent = catalogWithAnesthesiologist.value
     ? Number(newItem.value.anesthesiologistPercent) || 0
     : 0
   const surgeonName = newItem.value.surgeonName.trim()
@@ -572,7 +581,7 @@ function buildOperationPayload() {
     }
   }
 
-  if (newItem.value.withAnesthesiologist) {
+  if (catalogWithAnesthesiologist.value) {
     const hasAssistant =
       assistantInputMode.value === 'select'
         ? Boolean(newItem.value.anesthesiologistId)
@@ -611,11 +620,11 @@ function buildOperationPayload() {
     surgeonId: surgeonInputMode.value === 'select' ? newItem.value.surgeonId || null : null,
     surgeonName: surgeonInputMode.value === 'custom' ? surgeonName || null : null,
     anesthesiologistId:
-      newItem.value.withAnesthesiologist && assistantInputMode.value === 'select'
+      catalogWithAnesthesiologist.value && assistantInputMode.value === 'select'
         ? newItem.value.anesthesiologistId
         : null,
     anesthesiologistName:
-      newItem.value.withAnesthesiologist && assistantInputMode.value === 'custom'
+      catalogWithAnesthesiologist.value && assistantInputMode.value === 'custom'
         ? newItem.value.anesthesiologistName.trim()
         : null,
     anesthesiologistPercent,
@@ -1042,6 +1051,9 @@ onMounted(async () => {
                 </fieldset>
               </div>
 
+              <div v-else-if="ophthalmologyItem" class="assistant-fields">
+                <p>{{ uiText('Ophtalmologie : pas d’anesthésiste par défaut.') }}</p>
+              </div>
               <div v-else class="assistant-fields">
                 <label class="checkbox-row">
                   <input

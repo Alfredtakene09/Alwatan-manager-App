@@ -42,7 +42,7 @@ import {
 } from '@/lib/exam-catalog'
 import {
   doctorMatchesClinicServiceId,
-  withoutAnesthetistForGeneralSurgery,
+  withoutAnesthetistInDoctorField,
   type DoctorOption,
 } from '@/lib/doctor-compensation'
 import MultiExamPrescriptionPicker, {
@@ -795,7 +795,7 @@ function doctorsForService(serviceId: string) {
   if (!id) return []
   const matched = editDoctors.value.filter((doctor) => doctorMatchesClinicServiceId(doctor, id))
   const serviceName = operationServices.value.find((service) => service.id === id)?.name
-  return withoutAnesthetistForGeneralSurgery(matched, serviceName)
+  return withoutAnesthetistInDoctorField(matched, serviceName)
 }
 
 function syncEditDoctorForService(serviceId: string) {

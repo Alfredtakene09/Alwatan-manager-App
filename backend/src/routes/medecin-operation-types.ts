@@ -11,6 +11,8 @@ import { findDuplicateIntervention } from "../lib/duplicate-detection.js";
 import { duplicateErrorResponse } from "../lib/duplicate-error.js";
 import { selectableDoctorByIdWhere, selectableDoctorWhere } from "../lib/doctor-compensation.js";
 import { isAnesthetistStaff, isGeneralSurgeryServiceName } from "../lib/doctor-profile.js";
+import { isOphthalmologyService } from "../lib/operation-anesthetist.js";
+import { stripOphthalmologyCatalogAnesthetist } from "../lib/ophthalmology-anesthetist.js";
 import { recalculateSurgeriesForIntervention } from "../lib/recalculate-employee-compensation.js";
 import {
   authorizedSurgeonsInclude,
@@ -219,8 +221,10 @@ router.get("/service-doctors", async (req, res) => {
       links
         .filter(
           (link) =>
-            !isGeneralSurgeryServiceName(link.clinicService.name) ||
-            !isAnesthetistStaff(link.employee),
+            !(
+              isGeneralSurgeryServiceName(link.clinicService.name) ||
+              isOphthalmologyService(link.clinicService.name)
+            ) || !isAnesthetistStaff(link.employee),
         )
         .map((link) => link.employee.user?.id)
         .filter((id): id is string => Boolean(id)),
@@ -317,6 +321,7 @@ router.post("/", async (req, res) => {
     });
 
     await syncInterventionAuthorizedSurgeons(item.id, surgeonIds);
+    await stripOphthalmologyCatalogAnesthetist(prisma, item.id);
     const refreshed = await prisma.interventionType.findUniqueOrThrow({
       where: { id: item.id },
       include: interventionInclude,
@@ -436,7 +441,12 @@ router.put("/:id", async (req, res) => {
       },
     });
 
-    if (body.surgeonPercent !== undefined || body.anesthesiologistPercent !== undefined) {
+    const strippedAnesthetist = await stripOphthalmologyCatalogAnesthetist(prisma, existing.id);
+    if (
+      strippedAnesthetist ||
+      body.surgeonPercent !== undefined ||
+      body.anesthesiologistPercent !== undefined
+    ) {
       await recalculateSurgeriesForIntervention(existing.id);
     }
 

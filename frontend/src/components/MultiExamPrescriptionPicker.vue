@@ -50,7 +50,7 @@ import { useLabPanelsStore } from '@/stores/lab-panels'
 import { useAuthStore } from '@/stores/auth'
 import { useAppI18n } from '@/i18n/useAppI18n'
 import { translateTemplate } from '@/lib/dashboard-i18n'
-import { doctorMatchesClinicServiceId, withoutAnesthetistForGeneralSurgery } from '@/lib/doctor-compensation'
+import { doctorMatchesClinicServiceId, withoutAnesthetistInDoctorField } from '@/lib/doctor-compensation'
 import {
   foldOperationServiceName,
   isOrthoTraumaServiceName,
@@ -1158,7 +1158,7 @@ const serviceSurgeonDoctors = computed(() => {
     matched
       .flatMap((doctor) => doctor.clinicServices ?? [])
       .find((service) => serviceIds.includes(service.id))?.name ?? ''
-  return withoutAnesthetistForGeneralSurgery(matched, serviceName)
+  return withoutAnesthetistInDoctorField(matched, serviceName)
 })
 
 async function loadAssistantDoctors() {
