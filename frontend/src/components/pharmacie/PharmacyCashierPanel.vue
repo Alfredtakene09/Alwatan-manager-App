@@ -117,7 +117,7 @@ const emit = defineEmits<{
 
 const { uiText } = useAppI18n()
 const auth = useAuthStore()
-// Mode de règlement (réduction, gratuité) : administrateur seulement.
+// Réduction 5 % : tous les utilisateurs. Autres % et gratuité : administrateur.
 const isAdmin = computed(() => auth.user?.role === 'ADMIN')
 
 const myTodayNetFcfa = ref<number | null>(null)
@@ -218,7 +218,10 @@ const cartRows = computed(() =>
 const cartTotalFcfa = computed(() => cartRows.value.reduce((sum, row) => sum + row.lineTotal, 0))
 const cartArticlesCount = computed(() => cart.value.reduce((sum, line) => sum + line.quantity, 0))
 
+/** Réduction ouverte à tous : 5 %. Les autres pourcentages restent à l'administrateur. */
+const STAFF_REDUCTION_PERCENT = 5
 const selectedReductionPercent = computed(() => {
+  if (!isAdmin.value) return STAFF_REDUCTION_PERCENT
   const pct = Number.parseInt(reductionPercent.value || '0', 10)
   return Number.isFinite(pct) ? pct : 0
 })
@@ -1166,17 +1169,18 @@ watch(
             </p>
 
             <select
-              v-if="isAdmin"
               v-model="adjustmentMode"
               class="cart-inline-field"
               :aria-label="uiText('Mode de règlement')"
             >
               <option value="none">{{ uiText('Paiement normal') }}</option>
-              <option value="reduction">{{ uiText('Réduction') }}</option>
-              <option value="free">{{ uiText('Prise en charge gratuite') }}</option>
+              <option value="reduction">
+                {{ isAdmin ? uiText('Réduction') : uiText('Réduction 5 %') }}
+              </option>
+              <option v-if="isAdmin" value="free">{{ uiText('Prise en charge gratuite') }}</option>
             </select>
             <select
-              v-if="adjustmentMode === 'reduction'"
+              v-if="isAdmin && adjustmentMode === 'reduction'"
               v-model="reductionPercent"
               class="cart-inline-field cart-inline-field--short"
               :aria-label="reductionPercentLabel"

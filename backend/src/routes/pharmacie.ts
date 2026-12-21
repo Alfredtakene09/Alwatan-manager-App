@@ -11,7 +11,7 @@ import { listPharmacyStockAlerts, listPharmacyExpiryAlerts } from "../lib/pharma
 import { buildPharmacyReport } from "../lib/pharmacy-reports.js";
 import { productUnitCostFcfa } from "../lib/pharmacy-profit.js";
 import { parseLocalDay } from "../lib/local-day.js";
-import { pharmacySaleAmounts } from "../lib/pharmacy-sale-totals.js";
+import { maxStaffPharmacyReductionFcfa, pharmacySaleAmounts } from "../lib/pharmacy-sale-totals.js";
 import { buildPharmacyRevenueReport } from "../lib/pharmacy-revenue.js";
 import {
   buildPharmacyDayClosureSnapshot,
@@ -437,6 +437,9 @@ function mapStockError(error: unknown, res: import("express").Response) {
   if (error instanceof Error) {
     if (error.message === "INVALID_EXTERNAL_NAME") return res.status(400).json({ error: "Nom du client externe invalide" });
     if (error.message === "INSUFFICIENT_STOCK") return res.status(409).json({ error: "Stock insuffisant" });
+    if (error.message === "REDUCTION_NOT_ALLOWED") {
+      return res.status(403).json({ error: "Réduction au-delà de 5 % réservée à l'administrateur." });
+    }
     if (error.message === "DETAIL_SALE_NOT_ALLOWED") {
       return res.status(400).json({ error: "Vente au détail non disponible pour ce produit." });
     }
@@ -1712,9 +1715,9 @@ router.post("/", async (req, res) => {
     if (body.patientId && !body.visitId) {
       return res.status(400).json({ error: "Un patient clinique est servi uniquement depuis son ordonnance." });
     }
-    // Mode de règlement (réduction, gratuité) : administrateur seulement.
-    if ((body.isFree === true || (body.reductionFcfa ?? 0) > 0) && user.role !== "ADMIN") {
-      return res.status(403).json({ error: "Réduction ou gratuité réservée à l'administrateur." });
+    // Gratuité : administrateur seulement. Réduction : 5 % pour tous, au-delà administrateur.
+    if (body.isFree === true && user.role !== "ADMIN") {
+      return res.status(403).json({ error: "Prise en charge gratuite réservée à l'administrateur." });
     }
     const result = await prisma.$transaction(async (tx) => {
       let patient = null;
@@ -1805,6 +1808,9 @@ router.post("/", async (req, res) => {
       }
 
       const requestedReduction = body.reductionFcfa ?? 0;
+      if (user.role !== "ADMIN" && requestedReduction > maxStaffPharmacyReductionFcfa(grossTotal)) {
+        throw new Error("REDUCTION_NOT_ALLOWED");
+      }
       // Patient personnel : au moins sa réduction (20 % par défaut) sur la vente.
       const reductionFcfa = body.isFree
         ? grossTotal

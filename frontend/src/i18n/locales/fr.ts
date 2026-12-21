@@ -850,6 +850,7 @@ export default {
     'Prérempli depuis le médecin de la visite — modifiable pour cette hospitalisation.':
       'Prérempli depuis le médecin de la visite — modifiable pour cette hospitalisation.',
     Réduction: 'Réduction',
+    'Réduction 5 %': 'Réduction 5 %',
     'Réduction (FCFA)': 'Réduction (FCFA)',
     'Instructions du médecin traitant': 'Instructions du médecin traitant',
     'Diagnostic, consignes et observations': 'Diagnostic, consignes et observations',

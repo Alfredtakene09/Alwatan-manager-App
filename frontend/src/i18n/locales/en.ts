@@ -833,6 +833,7 @@ export default {
     'Prérempli depuis le médecin de la visite — modifiable pour cette hospitalisation.':
       'Prefilled from the visit doctor — can be changed for this hospitalization.',
     Réduction: 'Discount',
+    'Réduction 5 %': '5% discount',
     'Réduction (FCFA)': 'Discount (FCFA)',
     'Instructions du médecin traitant': 'Attending doctor instructions',
     'Diagnostic, consignes et observations': 'Diagnosis, instructions and notes',
