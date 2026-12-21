@@ -8,6 +8,7 @@ import UiInput from '@/components/ui/UiInput.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import ReceptionPatientIdentityFields from '@/components/reception/ReceptionPatientIdentityFields.vue'
+import ReceptionReductionFields from '@/components/reception/ReceptionReductionFields.vue'
 import {
   type AdmissionRoomTypeOption,
 } from '@/components/hospitalisation/HospitalizationAdmissionModal.vue'
@@ -64,6 +65,14 @@ const bedChoice = ref('')
 const startDate = ref(todayDateKey())
 const stayDays = ref(1)
 const reductionFcfa = ref(0)
+const reductionPercent = ref('')
+const reductionFcfaText = computed({
+  get: () => String(reductionFcfa.value),
+  set: (value: string) => {
+    const parsed = Number.parseInt(String(value).replace(/\s/g, ''), 10)
+    reductionFcfa.value = Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+  },
+})
 const attendingDoctorId = ref('')
 const doctors = ref<DoctorOption[]>([])
 
@@ -159,6 +168,7 @@ function resetState() {
   startDate.value = todayDateKey()
   stayDays.value = 1
   reductionFcfa.value = 0
+  reductionPercent.value = ''
   attendingDoctorId.value = ''
   void loadDoctors()
 }
@@ -365,17 +375,21 @@ async function submit() {
             required
             @update:model-value="onStayDaysInput"
           />
-          <UiInput money
-            :model-value="reductionFcfa"
-            :label="uiText('Réduction (FCFA)')"
-            type="number"
-            min="0"
-            @update:model-value="reductionFcfa = Number($event) || 0"
-          />
         </div>
+
+        <ReceptionReductionFields
+          v-if="roomReady"
+          v-model:reduction-fcfa="reductionFcfaText"
+          v-model:reduction-percent="reductionPercent"
+          :amount-fcfa="billing.grossFcfa"
+          allow-all-roles
+        />
 
         <div v-if="roomReady" class="unified-admit__total">
           <span>{{ billing.nights }} {{ uiText('nuitée(s)') }}</span>
+          <span v-if="billing.reductionFcfa > 0">
+            {{ uiText('Réduction') }} : − {{ formatFcfa(billing.reductionFcfa) }}
+          </span>
           <strong>{{ formatFcfa(billing.netFcfa) }}</strong>
         </div>
       </section>
