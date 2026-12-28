@@ -16,12 +16,18 @@ const reductionPercent = defineModel<string>('reductionPercent', { default: '' }
 
 const props = defineProps<{
   amountFcfa: number
+  /** Ouvre les paliers à tous les rôles (ex. hospitalisation à la réception). */
+  allowAllRoles?: boolean
+  /** Lecture seule (profil consulté). */
+  disabled?: boolean
 }>()
 
 const { uiText } = useAppI18n()
 const auth = useAuthStore()
 // Réductions : administrateur seulement ; les autres voient juste le total.
-const canReduce = computed(() => canReduceExamPrices(auth.user?.role))
+const canReduce = computed(
+  () => !props.disabled && (props.allowAllRoles || canReduceExamPrices(auth.user?.role)),
+)
 
 function selectPercent(pct: string) {
   if (!pct || pct === reductionPercent.value) {

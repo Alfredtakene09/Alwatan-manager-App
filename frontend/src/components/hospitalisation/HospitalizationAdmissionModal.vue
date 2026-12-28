@@ -8,6 +8,8 @@ import UiInput from '@/components/ui/UiInput.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import ClinicLetterhead from '@/components/ClinicLetterhead.vue'
+import ReceptionReductionFields from '@/components/reception/ReceptionReductionFields.vue'
+import { matchReceptionReductionPercent } from '@/lib/reception-reduction'
 import { formatFcfa, fullName } from '@/lib/roles'
 import {
   admissionFormFromHospitalization,
@@ -145,6 +147,20 @@ const billing = computed(() =>
   ),
 )
 
+const reductionPercent = ref('')
+const reductionFcfaText = computed({
+  get: () => String(form.value.reductionFcfa ?? 0),
+  set: (value: string) => {
+    const parsed = Number.parseInt(String(value).replace(/\s/g, ''), 10)
+    form.value.reductionFcfa = Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+  },
+})
+
+function syncReductionPercent() {
+  const match = matchReceptionReductionPercent(billing.value.grossFcfa, Number(form.value.reductionFcfa) || 0)
+  reductionPercent.value = match != null ? String(match) : ''
+}
+
 const datesValid = computed(() => {
   if (isEditStay.value) {
     return Boolean(form.value.startDate && form.value.endDate && form.value.stayDays >= 1)
@@ -163,7 +179,7 @@ const canSubmit = computed(() => {
 
 const modalTitle = computed(() => {
   void localeCode.value
-  if (props.mode === 'edit') return uiText('Modifier la date de sortie')
+  if (props.mode === 'edit') return uiText('Modifier le séjour')
   return uiText("Profil d'admission hospitalière")
 })
 
@@ -251,6 +267,7 @@ function syncFormFromContext() {
     form.value.attendingDoctorId = prefDoctorId()
   }
   applySelectedDoctorLabel()
+  syncReductionPercent()
 }
 
 watch(
@@ -392,6 +409,17 @@ onMounted(loadDoctors)
         <template v-if="form.dailyRateFcfa > 0">
           — {{ formatFcfa(billing.netFcfa) }}
         </template>
+      </p>
+      <ReceptionReductionFields
+        v-if="form.dailyRateFcfa > 0"
+        v-model:reduction-fcfa="reductionFcfaText"
+        v-model:reduction-percent="reductionPercent"
+        :amount-fcfa="billing.grossFcfa"
+        allow-all-roles
+      />
+      <p v-if="billing.reductionFcfa > 0" class="hosp-edit-stay__hint">
+        {{ formatFcfa(billing.grossFcfa) }} − {{ formatFcfa(billing.reductionFcfa) }} =
+        <strong>{{ formatFcfa(billing.netFcfa) }}</strong>
       </p>
     </div>
 
@@ -536,12 +564,18 @@ onMounted(loadDoctors)
       <section class="hosp-adm-form__section">
         <h3>{{ uiText('Réduction') }}</h3>
         <UiInput money
-          v-model="form.reductionFcfa"
+          v-if="isReadonly"
+          :model-value="form.reductionFcfa"
           label="Réduction (FCFA)"
           type="number"
-          min="0"
-          :max="billing.grossFcfa"
-          :readonly="isReadonly"
+          readonly
+        />
+        <ReceptionReductionFields
+          v-else
+          v-model:reduction-fcfa="reductionFcfaText"
+          v-model:reduction-percent="reductionPercent"
+          :amount-fcfa="billing.grossFcfa"
+          allow-all-roles
         />
       </section>
 

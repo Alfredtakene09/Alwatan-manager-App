@@ -828,6 +828,7 @@ export default {
     'Prérempli depuis le médecin de la visite — modifiable pour cette hospitalisation.':
       'مملوء مسبقاً من طبيب الزيارة — يمكن تعديله لهذا الاستشفاء.',
     Réduction: 'تخفيض',
+    'Réduction 5 %': 'تخفيض 5 %',
     'Réduction (FCFA)': 'تخفيض (فرنك)',
     'Instructions du médecin traitant': 'تعليمات الطبيب المعالج',
     'Diagnostic, consignes et observations': 'التشخيص والتعليمات والملاحظات',

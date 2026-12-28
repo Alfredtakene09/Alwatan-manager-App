@@ -152,6 +152,19 @@ function parseIsoDate(iso: string): Date {
   return new Date(year, month - 1, day);
 }
 
+/** Réduction hospitalisation : la réception est plafonnée au palier maximal (20 %). */
+const RECEPTION_HOSPITALIZATION_MAX_REDUCTION_PERCENT = 20;
+
+function cappedHospitalizationReduction(role: string, grossFcfa: number, requestedFcfa: number) {
+  const gross = Math.max(0, grossFcfa);
+  let reduction = Math.min(Math.max(0, requestedFcfa || 0), gross);
+  if (role === "RECEPTIONNISTE") {
+    const cap = Math.round((gross * RECEPTION_HOSPITALIZATION_MAX_REDUCTION_PERCENT) / 100);
+    reduction = Math.min(reduction, cap);
+  }
+  return reduction;
+}
+
 function computeStayNights(startIso: string, endIso: string) {
   const startDate = parseIsoDate(startIso);
   const endDate = parseIsoDate(endIso);
@@ -643,7 +656,7 @@ router.post("/actions", async (req, res) => {
         const reductionFcfa = withPatientDiscount(
           await patientForDiscount(tx, patientId),
           grossFcfa,
-          Math.min(Math.max(0, body.reductionFcfa), grossFcfa),
+          cappedHospitalizationReduction(user.role, grossFcfa, body.reductionFcfa),
         );
         const totalDueFcfa = Math.max(0, grossFcfa - reductionFcfa);
 
@@ -820,7 +833,7 @@ router.post("/actions", async (req, res) => {
         const reductionFcfa = withPatientDiscount(
           await patientForDiscount(tx, target.visit.patientId),
           grossFcfa,
-          Math.min(Math.max(0, data.reductionFcfa), grossFcfa),
+          cappedHospitalizationReduction(user.role, grossFcfa, data.reductionFcfa),
         );
         const totalDueFcfa = Math.max(0, grossFcfa - reductionFcfa);
 
@@ -887,7 +900,7 @@ router.post("/actions", async (req, res) => {
         const reductionFcfa = withPatientDiscount(
           await patientForDiscount(tx, existing.visit.patientId),
           grossFcfa,
-          Math.min(Math.max(0, data.reductionFcfa), grossFcfa),
+          cappedHospitalizationReduction(user.role, grossFcfa, data.reductionFcfa),
         );
         const totalDueFcfa = Math.max(0, grossFcfa - reductionFcfa);
 

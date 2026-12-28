@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { pharmacyPeriodTotals, pharmacySaleAmounts } from "./pharmacy-sale-totals.js";
+import {
+  maxStaffPharmacyReductionFcfa,
+  pharmacyPeriodTotals,
+  pharmacySaleAmounts,
+} from "./pharmacy-sale-totals.js";
+
+describe("maxStaffPharmacyReductionFcfa", () => {
+  it("limite la réduction des non-administrateurs à 5 % du total", () => {
+    assert.equal(maxStaffPharmacyReductionFcfa(10000), 500);
+    assert.equal(maxStaffPharmacyReductionFcfa(1250), 63);
+    assert.equal(maxStaffPharmacyReductionFcfa(0), 0);
+  });
+});
 
 describe("pharmacySaleAmounts", () => {
   it("uses prescription net totals and subtracts net returns", () => {

@@ -38,3 +38,11 @@ export function pharmacyPeriodTotals(
     reductionFcfa: Math.max(0, grossTotalFcfa - netTotalFcfa),
   };
 }
+
+/** Réduction ouverte à tous les utilisateurs de la caisse pharmacie (au-delà : administrateur). */
+export const STAFF_PHARMACY_REDUCTION_PERCENT = 5;
+
+/** Plus forte réduction (FCFA) qu'un utilisateur non administrateur peut accorder sur la vente. */
+export function maxStaffPharmacyReductionFcfa(grossTotalFcfa: number) {
+  return Math.round((Math.max(0, grossTotalFcfa) * STAFF_PHARMACY_REDUCTION_PERCENT) / 100);
+}
