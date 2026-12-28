@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -8,7 +9,7 @@ import { UPLOADS_ROOT } from "./patient-dossier.js";
 
 const execFileAsync = promisify(execFile);
 
-const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
+const ONE_HOUR_MS = 60 * 60 * 1000;
 
 export type BackupCloudStatus = "pending" | "uploaded" | "skipped" | "failed";
 
@@ -29,6 +30,8 @@ export type BackupResult = {
   ok: boolean;
   manifest?: BackupManifest;
   error?: string;
+  /** ok : clé à jour ; a-verifier : clé d'un autre PC pas encore récupérée ; absente / echec. */
+  usb?: "ok" | "a-verifier" | "absente" | "echec";
 };
 
 type ParsedDatabaseUrl = {
@@ -62,6 +65,54 @@ export function getBackupRoot(projectRoot = getProjectRoot()): string {
 
 export function getUsbBackupRoot(): string {
   return process.env.BACKUP_USB_DIR?.trim() || "D:\\Sauvegarde auto App alwatan";
+}
+
+/**
+ * Dossier de sauvegarde sur la clé réellement branchée, quelle que soit sa lettre.
+ * D: peut être un disque interne : il ne sert que de repli.
+ */
+async function resolveUsbBackupRoot(
+  projectRoot: string,
+): Promise<{ root: string; isUsb: boolean }> {
+  if (process.env.BACKUP_USB_DIR?.trim()) return { root: getUsbBackupRoot(), isUsb: true };
+  const script = path.join(projectRoot, "scripts", "secours", "trouver-cle-usb.ps1");
+  if (process.platform === "win32" && fsSync.existsSync(script)) {
+    try {
+      const { stdout } = await execFileAsync(
+        "powershell.exe",
+        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script],
+        { windowsHide: true, timeout: 60_000 },
+      );
+      const found = stdout.trim();
+      if (found) return { root: found, isUsb: true };
+    } catch (err) {
+      console.warn(`[backup] détection USB impossible : ${String(err)}`);
+    }
+  }
+  return { root: getUsbBackupRoot(), isUsb: false };
+}
+
+/**
+ * Vrai si la dernière sauvegarde de la clé vient d'un autre PC et n'a pas encore été
+ * récupérée ici (voir scripts/secours/recuperer-cle-usb.ps1). Écrire une base plus
+ * ancienne par-dessus la ferait passer pour la plus récente.
+ */
+export async function hasPendingForeignBackup(
+  usbRoot: string,
+  backupRoot: string,
+): Promise<boolean> {
+  const list = async (dir: string) =>
+    (await fs.readdir(dir).catch(() => [] as string[])).filter((n) => /^alwatan-.*\.json$/i.test(n));
+  const latest = (await list(path.join(usbRoot, "manifests"))).sort().at(-1);
+  if (!latest) return false;
+  if ((await list(path.join(backupRoot, "manifests"))).includes(latest)) return false;
+  try {
+    const raw = await fs.readFile(path.join(backupRoot, "secours-etat.json"), "utf8");
+    const state = JSON.parse(raw) as { traites?: string[] };
+    return !(state.traites ?? []).includes(latest.replace(/\.json$/i, ""));
+  } catch {
+    return true;
+  }
 }
 
 function stampNow(): string {
@@ -314,8 +365,19 @@ export async function runDataBackup(options?: {
 
     await writeManifest(backupRoot, manifest);
 
-    const usbBackupRoot = getUsbBackupRoot();
+    const usbTarget = await resolveUsbBackupRoot(projectRoot);
+    let usbBackupRoot = usbTarget.root;
+    let usb: BackupResult["usb"] = usbTarget.isUsb ? "ok" : "absente";
     try {
+      if (usbTarget.isUsb && (await hasPendingForeignBackup(usbBackupRoot, backupRoot))) {
+        usb = "a-verifier";
+        usbBackupRoot = path.join(usbBackupRoot, "a-verifier", os.hostname());
+        console.warn("[backup] clé d'un autre PC non récupérée — copie dans a-verifier");
+        await appendFailureLog(
+          projectRoot,
+          `Clé USB d'un autre PC non récupérée : copie mise à part dans ${usbBackupRoot}`,
+        );
+      }
       const usbPostgresDir = path.join(usbBackupRoot, "postgres");
       await fs.mkdir(usbPostgresDir, { recursive: true });
       await fs.copyFile(sqlPath, path.join(usbPostgresDir, sqlName));
@@ -336,8 +398,13 @@ export async function runDataBackup(options?: {
       await pruneOld(usbPostgresDir, /^alwatan-.*\.sql$/i, keepDays);
       await pruneOld(path.join(usbBackupRoot, "uploads"), /^uploads-.*\.zip$/i, keepDays);
       await pruneOld(usbManifestsDir, /^alwatan-.*\.json$/i, keepDays);
-      console.log(`[backup] copie USB OK → ${usbBackupRoot}`);
+      console.log(
+        usbTarget.isUsb
+          ? `[backup] copie USB OK → ${usbBackupRoot}`
+          : `[backup] aucune clé USB Alwatan — seconde copie → ${usbBackupRoot}`,
+      );
     } catch (err) {
+      usb = "echec";
       const message = err instanceof Error ? err.message : String(err);
       console.warn(
         `[backup] copie USB impossible (${usbBackupRoot}) : ${message}. La sauvegarde du projet est conservée.`,
@@ -360,7 +427,7 @@ export async function runDataBackup(options?: {
 
     const mb = (sqlStat.size / (1024 * 1024)).toFixed(2);
     console.log(`[backup] OK — ${id} (${mb} Mo SQL)`);
-    return { ok: true, manifest };
+    return { ok: true, manifest, usb };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`[backup] échec : ${message}`);
@@ -409,7 +476,7 @@ async function runExclusiveBackup(): Promise<BackupResult> {
 }
 
 /**
- * Démarre la sauvegarde automatique (défaut : toutes les 2 heures).
+ * Démarre la sauvegarde automatique (défaut : toutes les heures).
  * Désactiver avec BACKUP_ENABLED=0.
  */
 export function startDataBackupScheduler(options?: {
@@ -421,7 +488,7 @@ export function startDataBackupScheduler(options?: {
   }
   if (schedulerTimer) return;
 
-  const hours = envInt("BACKUP_INTERVAL_HOURS", 2);
+  const hours = envInt("BACKUP_INTERVAL_HOURS", 1);
   const intervalMs = hours * 60 * 60 * 1000;
   const runOnStart = envFlag("BACKUP_RUN_ON_START", true);
 
@@ -435,7 +502,7 @@ export function startDataBackupScheduler(options?: {
 
   schedulerTimer = setInterval(() => {
     void runExclusiveBackup();
-  }, intervalMs > 0 ? intervalMs : TWO_HOURS_MS);
+  }, intervalMs > 0 ? intervalMs : ONE_HOUR_MS);
 
   // Ne bloque pas l’arrêt du process Node.
   if (typeof schedulerTimer.unref === "function") {

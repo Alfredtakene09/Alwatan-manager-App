@@ -86,6 +86,12 @@ if ($Boot) {
     if (-not $ready.DbOk) {
         Write-Host "ATTENTION : PostgreSQL inaccessible sur localhost:${dbPort} - demarrage quand meme." -ForegroundColor Yellow
     }
+    # Serveur de secours : recuperer la cle USB avant la premiere sauvegarde.
+    $recup = Join-Path $PSScriptRoot 'secours\recuperer-cle-usb.ps1'
+    if ($ready.DbOk -and (Test-Path $recup)) {
+        Stop-PortListeners -Ports @(4000)
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -Sta -File $recup -SansServeur -Silencieux
+    }
 } elseif (-not (Test-AlwatanQuickTcp -HostName '127.0.0.1' -Port $dbPort -TimeoutMs 500)) {
     Write-Host "ATTENTION : PostgreSQL inaccessible sur localhost:${dbPort}." -ForegroundColor Yellow
 }

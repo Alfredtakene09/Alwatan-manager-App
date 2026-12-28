@@ -531,7 +531,7 @@ function startServer() {
 }
 
 startServer();
-/** Sauvegarde auto (SQL + uploads) toutes les 2 h — manifests prêts pour cloud. */
+/** Sauvegarde auto (SQL + uploads) toutes les heures — manifests prêts pour cloud. */
 startDataBackupScheduler({ projectRoot });
 /** Journal d'audit : ne garde que les 2 derniers mois (purge au démarrage puis toutes les 12 h). */
 startAuditLogPurgeScheduler();
