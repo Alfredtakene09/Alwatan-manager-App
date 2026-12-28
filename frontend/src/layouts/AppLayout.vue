@@ -212,17 +212,17 @@ watch(
             @toggle-child-group="toggleChildGroup"
           />
         </nav>
-      </div>
 
-      <div v-if="pinnedNavSections.length" class="sidebar__pinned">
-        <SidebarNavSections
-          :sections="pinnedNavSections"
-          :expanded-groups="expandedGroups"
-          :expanded-child-groups="expandedChildGroups"
-          :badges="navBadges"
-          @toggle-group="toggleGroup"
-          @toggle-child-group="toggleChildGroup"
-        />
+        <div v-if="pinnedNavSections.length" class="sidebar__pinned">
+          <SidebarNavSections
+            :sections="pinnedNavSections"
+            :expanded-groups="expandedGroups"
+            :expanded-child-groups="expandedChildGroups"
+            :badges="navBadges"
+            @toggle-group="toggleGroup"
+            @toggle-child-group="toggleChildGroup"
+          />
+        </div>
       </div>
 
       <div class="sidebar__footer">
@@ -387,6 +387,15 @@ watch(
   flex-direction: column;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.sidebar__brand,
+.sidebar__nav > *,
+.sidebar__nav :deep(.nav-section > *),
+.sidebar__nav :deep(.nav-submenu__children > *) {
+  flex-shrink: 0;
 }
 
 .sidebar__section-label {
@@ -403,8 +412,8 @@ watch(
 }
 
 .sidebar__nav {
-  flex: 1;
-  min-height: 0;
+  /* Grandit avec son contenu : c'est .sidebar__body qui défile */
+  flex: 1 0 auto;
   padding: 0 0.75rem 0.75rem;
   display: flex;
   flex-direction: column;
@@ -412,13 +421,7 @@ watch(
 }
 
 .sidebar__pinned {
-  flex: 0 1 auto;
-  min-height: 0;
-  max-height: min(52vh, 26rem);
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
+  flex-shrink: 0;
   padding: 0.65rem 0.75rem 0.35rem;
   border-top: 1px solid var(--sidebar-border);
   background: var(--sidebar-bg);

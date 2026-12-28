@@ -69,6 +69,18 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
+  build: {
+    // Postes avec ancien Edge (92) : garder les replis CSS (ex. height: 100% avant 100dvh),
+    // sinon le minifieur les supprime et la sidebar ne défile plus.
+    cssTarget: ['chrome92', 'edge92', 'firefox90', 'safari14'],
+  },
+  css: {
+    lightningcss: {
+      // Edge 92 gère déjà inset-inline / margin-inline : ne pas les réécrire en left/right
+      // selon :lang() (casserait le placement en arabe). 524288 = Features.LogicalProperties.
+      exclude: 524288,
+    },
+  },
   optimizeDeps: {
     include: ['@lucide/vue', 'vue', 'vue-router', 'pinia', 'axios'],
   },
