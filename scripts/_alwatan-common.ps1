@@ -625,111 +625,216 @@ function Test-AlwatanServerListening {
     return [bool](Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1)
 }
 
+function Get-AlwatanLatestWriteUtc {
+    param([string[]]$Paths)
+    $latest = [datetime]::MinValue
+    foreach ($path in $Paths) {
+        if (-not (Test-Path $path)) { continue }
+        foreach ($item in (Get-ChildItem -Path $path -Recurse -File -ErrorAction SilentlyContinue)) {
+            if ($item.LastWriteTimeUtc -gt $latest) { $latest = $item.LastWriteTimeUtc }
+        }
+    }
+    return $latest
+}
+
+<#
+  Indique si le code source est plus recent que la version compilee.
+  Une version dont la compilation a deja echoue n'est pas retentee tant que le code
+  ne change pas (sinon chaque clic sur le raccourci couperait l'application).
+#>
+function Get-AlwatanBuildNeeds {
+    param([Parameter(Mandatory = $true)][string]$Root)
+
+    $beDist = Join-Path $Root 'backend\dist\index.js'
+    $feDist = Join-Path $Root 'frontend\dist\index.html'
+    $beSource = Get-AlwatanLatestWriteUtc @((Join-Path $Root 'backend\src'), (Join-Path $Root 'backend\prisma'))
+    $feSource = Get-AlwatanLatestWriteUtc @((Join-Path $Root 'frontend\src'))
+    $needs = @{
+        Backend   = $true
+        Frontend  = $true
+        Signature = '{0}-{1}' -f $beSource.Ticks, $feSource.Ticks
+    }
+
+    if (Test-Path $beDist) {
+        # Un dist en CJS (require) est incompatible avec "type":"module"
+        $probe = Get-Content -LiteralPath $beDist -TotalCount 50 -ErrorAction SilentlyContinue | Out-String
+        $invalid = $probe -match 'var import_config = require\(|require\(["'']dotenv'
+        $needs.Backend = $invalid -or ($beSource -gt (Get-Item $beDist).LastWriteTimeUtc)
+    }
+    if (Test-Path $feDist) {
+        $needs.Frontend = $feSource -gt (Get-Item $feDist).LastWriteTimeUtc
+    }
+
+    $failedFile = Join-Path $Root 'runtime\maj-echouee.txt'
+    if ((Test-Path $beDist) -and (Test-Path $feDist) -and (Test-Path $failedFile)) {
+        if ((Get-Content -LiteralPath $failedFile -TotalCount 1) -eq $needs.Signature) {
+            $needs.Backend = $false
+            $needs.Frontend = $false
+        }
+    }
+    return $needs
+}
+
+<#
+  Met a jour l'application si le code a change :
+    1. sauvegarde de la base            (echec : rien n'est modifie)
+    2. mise a jour de la base           (refusee par Prisma si des donnees seraient perdues)
+    3. arret du serveur, qui verrouille le client Prisma sous Windows
+    4. compilation                      (echec : retour a la version precedente)
+  Renvoie $true s'il y a une version a lancer. En cas d'echec, le texte a afficher est dans
+  $script:AlwatanMajAlerte : a montrer APRES le redemarrage, car la fenetre est bloquante.
+  Journal : runtime\logs\mise-a-jour.log
+#>
 function Ensure-AlwatanProductionBuild {
     param(
         [Parameter(Mandatory = $true)][string]$Root,
         [Parameter(Mandatory = $true)][string]$NodeDir
     )
 
-    function Get-LatestWriteUtc {
-        param([string[]]$Paths)
-        $latest = [datetime]::MinValue
-        foreach ($path in $Paths) {
-            if (-not (Test-Path $path)) { continue }
-            $items = Get-ChildItem -Path $path -Recurse -File -ErrorAction SilentlyContinue
-            foreach ($item in $items) {
-                if ($item.LastWriteTimeUtc -gt $latest) { $latest = $item.LastWriteTimeUtc }
-            }
-        }
-        return $latest
-    }
-
-    $beDist = Join-Path $Root 'backend\dist\index.js'
-    $feDist = Join-Path $Root 'frontend\dist\index.html'
-    $beDistExists = Test-Path $beDist
-    $feDistExists = Test-Path $feDist
-
-    $beNeedsBuild = -not $beDistExists
-    $feNeedsBuild = -not $feDistExists
-
-    # Detecter un dist bundlé CJS (require) incompatible avec ESM
-    if ($beDistExists) {
-        $probe = Get-Content -LiteralPath $beDist -TotalCount 50 -ErrorAction SilentlyContinue | Out-String
-        if ($probe -match 'var import_config = require\(|require\(["'']dotenv') {
-            Write-Host 'Build backend invalide (CJS/require) - reconstruction forcee...' -ForegroundColor Yellow
-            $beNeedsBuild = $true
-        }
-    }
-
-    if ($beDistExists -and -not $beNeedsBuild) {
-        $beSourceLatest = Get-LatestWriteUtc @(
-            (Join-Path $Root 'backend\src'),
-            (Join-Path $Root 'backend\prisma')
-        )
-        $beDistTime = (Get-Item $beDist).LastWriteTimeUtc
-        $beNeedsBuild = $beSourceLatest -gt $beDistTime
-    }
-
-    if ($feDistExists) {
-        $feSourceLatest = Get-LatestWriteUtc @(
-            (Join-Path $Root 'frontend\src')
-        )
-        $feDistTime = (Get-Item $feDist).LastWriteTimeUtc
-        $feNeedsBuild = $feSourceLatest -gt $feDistTime
-    }
-
-    if (-not $beNeedsBuild -and -not $feNeedsBuild) { return $true }
-
-    if (-not $beDistExists -or -not $feDistExists) {
-        Write-Host 'Compilation initiale (1 à 3 minutes, une seule fois)...' -ForegroundColor Yellow
-    } else {
-        Write-Host 'Changements détectés : recompilation production...' -ForegroundColor Yellow
-    }
-
+    $script:AlwatanMajAlerte = $null
     $be = Join-Path $Root 'backend'
     $fe = Join-Path $Root 'frontend'
+    $beDistDir = Join-Path $be 'dist'
+    $feDistDir = Join-Path $fe 'dist'
+    $beDist = Join-Path $beDistDir 'index.js'
+    $feDist = Join-Path $feDistDir 'index.html'
+    $log = Join-Path $Root 'runtime\logs\mise-a-jour.log'
 
-    Push-Location $be
-    $beNm = Join-Path $be 'node_modules'
-    $bePkg = Join-Path $be 'package.json'
-    if (-not (Test-Path $beNm) -or ((Get-Item $bePkg).LastWriteTimeUtc -gt (Get-Item $beNm).LastWriteTimeUtc)) {
-        & "$NodeDir\npm.cmd" install --prefer-offline --no-audit --no-fund 2>$null
+    function Write-MajLog {
+        param([string]$Message)
+        Write-Host $Message
+        $line = '{0} {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Message
+        Add-Content -LiteralPath $log -Value $line -Encoding UTF8
     }
-    & "$NodeDir\npx.cmd" prisma generate 2>$null
-    if ($beNeedsBuild) {
-        # Evite un dist corrompu (bundle CJS incompatible avec "type":"module")
-        if (Test-Path $beDist) {
-            $probe = Get-Content -LiteralPath $beDist -TotalCount 40 -ErrorAction SilentlyContinue | Out-String
-            if ($probe -match 'require\(["'']dotenv') {
-                Write-Host 'Build backend corrompu detecte - nettoyage dist...' -ForegroundColor Yellow
-                Remove-Item -LiteralPath (Join-Path $Root 'backend\dist') -Recurse -Force -ErrorAction SilentlyContinue
+
+    # Execute une commande npm / npx, journalise la sortie, renvoie code + texte.
+    # Entree redirigee : aucune question ne peut bloquer une fenetre invisible.
+    function Invoke-MajCommand {
+        param([string]$Dir, [string]$Exe, [string[]]$CommandArgs)
+        Push-Location $Dir
+        try {
+            $out = '' | & (Join-Path $NodeDir $Exe) @CommandArgs 2>&1 | ForEach-Object { "$_" }
+            $code = $LASTEXITCODE
+        } finally { Pop-Location }
+        Add-Content -LiteralPath $log -Value (@($out) + '') -Encoding UTF8
+        return @{ Code = $code; Text = ($out -join "`n") }
+    }
+
+    function Copy-MajFolder {
+        param([string]$From, [string]$To)
+        if (-not (Test-Path $From)) { return $true }
+        & robocopy.exe $From $To /MIR /R:3 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+        return ($LASTEXITCODE -lt 8)
+    }
+
+    # Deux clics rapproches ne doivent pas lancer deux mises a jour.
+    $mutex = New-Object Threading.Mutex($false, 'AlwatanMiseAJour')
+    $locked = $false
+    $prevCi = $env:CI
+    try {
+        try { $locked = $mutex.WaitOne(600000) } catch [Threading.AbandonedMutexException] { $locked = $true }
+        if (-not $locked) { return (Test-Path $beDist) -and (Test-Path $feDist) }
+
+        $needs = Get-AlwatanBuildNeeds -Root $Root
+        if (-not $needs.Backend -and -not $needs.Frontend) { return $true }
+
+        New-Item -ItemType Directory -Path (Split-Path -Parent $log) -Force | Out-Null
+        $env:CI = '1'
+        $hasPrevious = (Test-Path $beDist) -and (Test-Path $feDist)
+        $prismaDir = Join-Path $be 'node_modules\.prisma'
+        $saved = Join-Path $Root 'runtime\version-precedente'
+        $failedFile = Join-Path $Root 'runtime\maj-echouee.txt'
+
+        Write-MajLog '--- Nouvelle version detectee : mise a jour ---'
+        Show-AlwatanTrayTip -Title 'Alwatan Manager' -Message 'Mise a jour en cours (1 a 3 minutes)...' -Icon Info
+
+        # npm install seulement si package.json a change : arret du serveur requis avant.
+        $installNeeded = @{}
+        foreach ($dir in @($be, $fe)) {
+            $nm = Join-Path $dir 'node_modules'
+            $installNeeded[$dir] = -not (Test-Path $nm) -or
+                ((Get-Item (Join-Path $dir 'package.json')).LastWriteTimeUtc -gt (Get-Item $nm).LastWriteTimeUtc)
+        }
+        $freshInstall = -not (Test-Path (Join-Path $be 'node_modules'))
+        if ($freshInstall) {
+            [void](Invoke-MajCommand $be 'npm.cmd' @('install', '--prefer-offline', '--no-audit', '--no-fund'))
+            [void](Invoke-MajCommand $be 'npx.cmd' @('prisma', 'generate'))
+            $installNeeded[$be] = $false
+        }
+
+        if ($needs.Backend) {
+            Write-MajLog '1/4 Sauvegarde de la base'
+            # Le code de sortie signale aussi une cle USB absente : seule la sauvegarde locale est exigee.
+            $r = Invoke-MajCommand $be 'npx.cmd' @('tsx', 'src/backup-now.ts')
+            if ($r.Text -notmatch '\[backup\] OK') {
+                Write-MajLog 'ECHEC sauvegarde : mise a jour annulee, rien n''a ete modifie.'
+                $script:AlwatanMajAlerte = "La sauvegarde de la base a echoue : la mise a jour n'a pas ete faite.`n`nL'ancienne version reste en service.`nJournal : $log"
+                return $hasPrevious
+            }
+
+            Write-MajLog '2/4 Mise a jour de la base'
+            $r = Invoke-MajCommand $be 'npx.cmd' @('tsx', 'scripts/db-push-safe.ts', '--skip-generate')
+            if ($r.Code -ne 0) {
+                Write-MajLog 'ECHEC mise a jour de la base : mise a jour annulee.'
+                $script:AlwatanMajAlerte = "La base n'a pas pu etre mise a jour (ou des donnees auraient ete perdues).`n`nL'ancienne version reste en service.`nJournal : $log"
+                return $hasPrevious
             }
         }
-        & "$NodeDir\npm.cmd" run build
-        if ($LASTEXITCODE -ne 0) {
-            if (Test-Path $beDist) {
-                Write-Host 'ATTENTION : compilation backend echouee — conservation du build precedent.' -ForegroundColor Yellow
-            } else {
-                Pop-Location
-                return $false
+
+        if ($hasPrevious) {
+            $ok = (Copy-MajFolder $beDistDir (Join-Path $saved 'backend-dist')) -and
+                (Copy-MajFolder $feDistDir (Join-Path $saved 'frontend-dist')) -and
+                (Copy-MajFolder $prismaDir (Join-Path $saved 'prisma'))
+            if (-not $ok) {
+                Write-MajLog 'ECHEC copie de la version precedente : mise a jour annulee.'
+                $script:AlwatanMajAlerte = "La version actuelle n'a pas pu etre mise de cote : la mise a jour n'a pas ete faite.`n`nJournal : $log"
+                return $true
             }
         }
-    }
-    Pop-Location
 
-    Push-Location $fe
-    $feNm = Join-Path $fe 'node_modules'
-    $fePkg = Join-Path $fe 'package.json'
-    if (-not (Test-Path $feNm) -or ((Get-Item $fePkg).LastWriteTimeUtc -gt (Get-Item $feNm).LastWriteTimeUtc)) {
-        & "$NodeDir\npm.cmd" install --prefer-offline --no-audit --no-fund 2>$null
-    }
-    if ($feNeedsBuild) {
-        & "$NodeDir\npm.cmd" run build
-        if ($LASTEXITCODE -ne 0) { Pop-Location; return $false }
-    }
-    Pop-Location
+        Write-MajLog '3/4 Arret du serveur'
+        Stop-PortListeners -Ports @(4000)
+        Start-Sleep -Seconds 1
 
-    return (Test-Path $beDist) -and (Test-Path $feDist)
+        Write-MajLog '4/4 Compilation'
+        $built = $true
+        if ($needs.Backend) {
+            if ($installNeeded[$be]) {
+                [void](Invoke-MajCommand $be 'npm.cmd' @('install', '--prefer-offline', '--no-audit', '--no-fund'))
+            }
+            $built = (Invoke-MajCommand $be 'npx.cmd' @('prisma', 'generate')).Code -eq 0
+            if ($built) { $built = (Invoke-MajCommand $be 'npm.cmd' @('run', 'build')).Code -eq 0 }
+        }
+        if ($built -and $needs.Frontend) {
+            if ($installNeeded[$fe]) {
+                [void](Invoke-MajCommand $fe 'npm.cmd' @('install', '--prefer-offline', '--no-audit', '--no-fund'))
+            }
+            $built = (Invoke-MajCommand $fe 'npm.cmd' @('run', 'build')).Code -eq 0
+        }
+        if ($built -and (Test-Path $beDist) -and (Test-Path $feDist)) {
+            Remove-Item -LiteralPath $failedFile -Force -ErrorAction SilentlyContinue
+            Write-MajLog 'Mise a jour terminee.'
+            return $true
+        }
+
+        Write-MajLog 'ECHEC compilation.'
+        if (-not $hasPrevious) { return $false }
+        $ok = (Copy-MajFolder (Join-Path $saved 'backend-dist') $beDistDir) -and
+            (Copy-MajFolder (Join-Path $saved 'frontend-dist') $feDistDir) -and
+            (Copy-MajFolder (Join-Path $saved 'prisma') $prismaDir)
+        if (-not $ok) {
+            Write-MajLog "ECHEC retour arriere : version precedente conservee dans $saved"
+            return $false
+        }
+        Set-Content -LiteralPath $failedFile -Value $needs.Signature -Encoding ASCII
+        Write-MajLog 'Version precedente remise en place.'
+        $script:AlwatanMajAlerte = "La compilation de la nouvelle version a echoue.`n`nL'ancienne version a ete remise en service, les donnees sont intactes.`nJournal : $log"
+        return $true
+    } finally {
+        if ($null -eq $prevCi) { Remove-Item Env:CI -ErrorAction SilentlyContinue } else { $env:CI = $prevCi }
+        if ($locked) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
+    }
 }
 
 function Publish-AlwatanClientAccess {

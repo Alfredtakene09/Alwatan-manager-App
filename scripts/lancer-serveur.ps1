@@ -51,6 +51,11 @@ if (-not $Dev -and $Production -and (Test-AlwatanApiReachable -HostName '127.0.0
             }
         }
     }
+    # Code plus recent que la version compilee (ex. apres un git pull) : ne pas ouvrir l'ancienne.
+    if (-not $Boot) {
+        $needs = Get-AlwatanBuildNeeds -Root $Root
+        if ($needs.Backend -or $needs.Frontend) { $serverNeedsRestart = $true }
+    }
     if (-not $serverNeedsRestart) {
         $networkIps = Get-AlwatanNetworkIps -IncludeTailscale
         $lanIp = Get-LocalLanIpv4
@@ -74,7 +79,7 @@ if (-not $Dev -and $Production -and (Test-AlwatanApiReachable -HostName '127.0.0
         }
         exit 0
     }
-    Write-Host 'Nouveau build detecte - redemarrage du serveur...' -ForegroundColor Yellow
+    Write-Host 'Nouvelle version detectee - mise a jour et redemarrage du serveur...' -ForegroundColor Yellow
 }
 
 $dbPort = Get-AlwatanDatabasePort -Root $Root
@@ -204,6 +209,9 @@ if (-not $Boot) {
     Ensure-AlwatanClientAccessPublished -ServerIps $networkIps -Port 4000 -Root $Root | Out-Null
     Show-AlwatanTrayTip -Title 'Alwatan Manager' -Message 'Serveur pret - ouverture...' -Icon Info -DurationMs 2500
     Open-AlwatanBrowser -Url $url -Fast
+    if ($script:AlwatanMajAlerte) {
+        Show-AlwatanMessage -Title 'Alwatan Manager - mise a jour' -Message $script:AlwatanMajAlerte -Type Warning
+    }
 }
 
 Write-Host ''
