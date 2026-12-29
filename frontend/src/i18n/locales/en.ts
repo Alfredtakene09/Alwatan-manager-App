@@ -373,6 +373,7 @@ export default {
     'Aucune clôture trouvée': 'No closing found',
     '{n} clôture(s)': '{n} closing(s)',
     'Déjà validée': 'Already validated',
+    'Ancienne — dans le solde': 'Old — kept in balance',
     'Historique des décaissements': 'Disbursement history',
     'Créés auto à la validation — réceptionniste + gestionnaire':
       'Created automatically on validation — receptionist + manager',

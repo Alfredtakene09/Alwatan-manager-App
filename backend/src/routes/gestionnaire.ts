@@ -49,7 +49,8 @@ import {
   refreshUnvalidatedPharmacyClosure,
   validatePharmacyClosure,
 } from "../lib/gestionnaire-cash.js";
-import { outstandingDoctorShareCashFcfa } from "../lib/doctor-share-cash.js";
+import { closureDoctorShareCashFcfa } from "../lib/doctor-share-cash.js";
+import { CASH_VALIDATION_START, isBeforeCashValidation } from "../lib/cash-validation-start.js";
 import { buildAdminDashboardOverview } from "../lib/admin-dashboard-stats.js";
 import {
   isValidBusinessDate,
@@ -1398,6 +1399,8 @@ router.put("/services/:id", async (req, res) => {
 
 // ─── Clôtures de journée (réception et pharmacie) ───────────────────
 
+/** archived : journée d'avant la mise en route, laissée dans le solde sans validation. */
+const CLOSURE_STATUS_ORDER = ["pending", "validated", "archived"] as const;
 const closureUserSelect = { select: { id: true, firstName: true, lastName: true } } as const;
 const personName = (user: { firstName: string; lastName: string } | null) =>
   user ? `${user.firstName} ${user.lastName}`.trim() : null;
@@ -1411,7 +1414,9 @@ router.get("/day-closures", requireUiAction("comptabilite.decaissement"), async 
 
     // businessDate : colonne SQL date, bornes incluses.
     const where = {
-      ...(status === "pending" ? { validatedAt: null } : {}),
+      ...(status === "pending"
+        ? { validatedAt: null, AND: { businessDate: { gte: CASH_VALIDATION_START } } }
+        : {}),
       ...(status === "validated" ? { validatedAt: { not: null } } : {}),
       businessDate: {
         ...(isValidBusinessDate(from) ? { gte: parseBusinessDate(from) } : {}),
@@ -1435,8 +1440,16 @@ router.get("/day-closures", requireUiAction("comptabilite.decaissement"), async 
       ]);
 
     let [reception, pharmacy] = await loadClosures();
-    const openReception = reception.filter((row) => !row.validatedAt && !row.settlementId);
-    const openPharmacy = pharmacy.filter((row) => !row.validatedAt);
+    const closureStatus = (row: { validatedAt: Date | null; businessDate: Date }) =>
+      row.validatedAt
+        ? ("validated" as const)
+        : isBeforeCashValidation(row.businessDate)
+          ? ("archived" as const)
+          : ("pending" as const);
+    const openReception = reception.filter(
+      (row) => closureStatus(row) === "pending" && !row.settlementId,
+    );
+    const openPharmacy = pharmacy.filter((row) => closureStatus(row) === "pending");
     if (openReception.length || openPharmacy.length) {
       await Promise.all([
         ...openReception.map((row) =>
@@ -1449,7 +1462,7 @@ router.get("/day-closures", requireUiAction("comptabilite.decaissement"), async 
 
     const [doctorSharesFcfa, pendingCount, receptionists, receptionAuthors, pharmacyAuthors] =
       await Promise.all([
-        outstandingDoctorShareCashFcfa(),
+        closureDoctorShareCashFcfa(),
         countPendingDayClosures(),
         prisma.user.findMany({
           where: { role: UserRole.RECEPTIONNISTE, active: true },
@@ -1474,14 +1487,15 @@ router.get("/day-closures", requireUiAction("comptabilite.decaissement"), async 
         collectedFcfa: row.collectedFcfa,
         expensesFcfa: row.expensesFcfa,
         netFcfa: row.netFcfa,
-        expectedCashFcfa: row.validatedAt
-          ? row.expectedCashFcfa
-          : Math.max(0, row.netFcfa - doctorSharesFcfa),
+        expectedCashFcfa:
+          closureStatus(row) === "pending"
+            ? Math.max(0, row.netFcfa - doctorSharesFcfa)
+            : row.expectedCashFcfa,
         physicalCashFcfa: row.physicalCashFcfa,
         comment: row.comment,
         closedAt: row.closedAt.toISOString(),
         validatedByName: personName(row.validatedBy),
-        status: row.validatedAt ? "validated" : "pending",
+        status: closureStatus(row),
       })),
       ...pharmacy.map((row) => ({
         id: row.id,
@@ -1491,15 +1505,18 @@ router.get("/day-closures", requireUiAction("comptabilite.decaissement"), async 
         collectedFcfa: row.netFcfa,
         expensesFcfa: 0,
         netFcfa: row.netFcfa,
-        expectedCashFcfa: row.validatedAt ? row.expectedCashFcfa : Math.max(0, row.netFcfa),
+        expectedCashFcfa:
+          closureStatus(row) === "pending" ? Math.max(0, row.netFcfa) : row.expectedCashFcfa,
         physicalCashFcfa: row.physicalCashFcfa,
         comment: null,
         closedAt: row.closedAt.toISOString(),
         validatedByName: personName(row.validatedBy),
-        status: row.validatedAt ? "validated" : "pending",
+        status: closureStatus(row),
       })),
     ].sort(
-      (a, b) => a.status.localeCompare(b.status) || b.closedAt.localeCompare(a.closedAt),
+      (a, b) =>
+        CLOSURE_STATUS_ORDER.indexOf(a.status) - CLOSURE_STATUS_ORDER.indexOf(b.status) ||
+        b.closedAt.localeCompare(a.closedAt),
     );
 
     const cashiers = new Map(
@@ -1564,6 +1581,11 @@ router.post("/day-closures/:id/validate", requireUiAction("comptabilite.decaisse
     if (code === "NOT_FOUND") return res.status(404).json({ error: "Clôture introuvable." });
     if (code === "ALREADY_VALIDATED") {
       return res.status(409).json({ error: "Cette clôture est déjà validée." });
+    }
+    if (code === "BEFORE_VALIDATION_START") {
+      return res.status(409).json({
+        error: "Cette ancienne journée reste dans le solde : elle n'est pas à valider.",
+      });
     }
     if (code === "EXPECTED_CHANGED") {
       return res.status(409).json({

@@ -5,6 +5,7 @@ import {
   type PrismaClient,
 } from "@prisma/client";
 import { toBusinessDateBound } from "./cash-shift.js";
+import { CASH_VALIDATION_START } from "./cash-validation-start.js";
 import { prisma } from "./db.js";
 
 type Db = PrismaClient | Prisma.TransactionClient;
@@ -37,10 +38,22 @@ export async function sumSettledDoctorSharesBetween(from: Date, toExclusive: Dat
   };
 }
 
-/** Parts médecins réglées en espèces et pas encore retenues sur un décaissement. */
+/** Parts des seules journées validées par le gestionnaire (les anciennes restent dans le solde). */
+const validatedDaysShareWhere = { businessDate: { gte: CASH_VALIDATION_START } };
+
+/** Parts médecins réglées en espèces et pas encore retenues sur un décaissement (solde global). */
 export async function outstandingDoctorShareCashFcfa(db: Db = prisma) {
+  return sumOpenShares(db, {});
+}
+
+/** Parts à retenir sur les clôtures à valider : sans celles d'avant la mise en route. */
+export async function closureDoctorShareCashFcfa(db: Db = prisma) {
+  return sumOpenShares(db, validatedDaysShareWhere);
+}
+
+async function sumOpenShares(db: Db, where: Prisma.DoctorShareClaimWhereInput) {
   const rows = await db.doctorShareClaim.findMany({
-    where: { status: DoctorShareClaimStatus.SETTLED_CASH },
+    where: { status: DoctorShareClaimStatus.SETTLED_CASH, ...where },
     select: { amountFcfa: true, cashAppliedFcfa: true },
   });
   return rows.reduce(
@@ -72,13 +85,13 @@ export function deductSharesFromCashBalances(
   };
 }
 
-/** Marque des parts espèces comme déjà sorties du solde, dans l'ordre de règlement. */
+/** Marque des parts espèces des journées validées comme sorties du solde, dans l'ordre de règlement. */
 export async function applyDoctorShareCash(db: Db, maxFcfa: number) {
   const cap = Math.max(0, Math.round(maxFcfa));
   if (cap <= 0) return 0;
 
   const rows = await db.doctorShareClaim.findMany({
-    where: { status: DoctorShareClaimStatus.SETTLED_CASH },
+    where: { status: DoctorShareClaimStatus.SETTLED_CASH, ...validatedDaysShareWhere },
     orderBy: [{ settledAt: "asc" }, { createdAt: "asc" }],
     select: { id: true, amountFcfa: true, cashAppliedFcfa: true },
   });
@@ -106,7 +119,7 @@ export async function applyDoctorShareCash(db: Db, maxFcfa: number) {
  */
 export async function withholdDoctorShares(db: Db, netFcfa: number) {
   const net = Math.max(0, Math.round(netFcfa));
-  const outstanding = await outstandingDoctorShareCashFcfa(db);
+  const outstanding = await closureDoctorShareCashFcfa(db);
   const withheldFcfa = Math.min(net, outstanding);
   if (withheldFcfa > 0) await applyDoctorShareCash(db, withheldFcfa);
   return {

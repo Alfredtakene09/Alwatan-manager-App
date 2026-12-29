@@ -8,7 +8,8 @@ import {
 } from "./cash-shift.js";
 import { comptabiliteInvoicePatientWhere } from "./patient-billing.js";
 import { COLLECTED_INVOICE_TYPES, INVOICE_TYPE_LABELS, startOfDay } from "./revenue-stats.js";
-import { applyDoctorShareCash, outstandingDoctorShareCashFcfa } from "./doctor-share-cash.js";
+import { CASH_VALIDATION_START, isBeforeCashValidation } from "./cash-validation-start.js";
+import { applyDoctorShareCash, closureDoctorShareCashFcfa } from "./doctor-share-cash.js";
 import { closureDayBounds } from "./cashier-personal-stats.js";
 import { buildPharmacyDayClosureSnapshot } from "./pharmacy-day-closure.js";
 
@@ -23,11 +24,12 @@ function registerForRole(role: UserRole): CashRegisterId {
   return role === UserRole.RECEPTIONNISTE ? "reception" : "comptabilite";
 }
 
-/** Clôtures réception et pharmacie en attente du gestionnaire. */
+/** Clôtures réception et pharmacie en attente du gestionnaire (sans celles d'avant la mise en route). */
 export async function countPendingDayClosures() {
+  const where = { validatedAt: null, businessDate: { gte: CASH_VALIDATION_START } };
   const [reception, pharmacy] = await Promise.all([
-    prisma.receptionDayClosure.count({ where: { validatedAt: null } }),
-    prisma.pharmacyDayClosure.count({ where: { validatedAt: null } }),
+    prisma.receptionDayClosure.count({ where }),
+    prisma.pharmacyDayClosure.count({ where }),
   ]);
   return reception + pharmacy;
 }
@@ -67,6 +69,7 @@ export async function validatePharmacyClosure(params: {
     const closure = await tx.pharmacyDayClosure.findUnique({ where: { id: params.id } });
     if (!closure) throw new Error("NOT_FOUND");
     if (closure.validatedAt) throw new Error("ALREADY_VALIDATED");
+    if (isBeforeCashValidation(closure.businessDate)) throw new Error("BEFORE_VALIDATION_START");
     const expectedCashFcfa = Math.max(0, closure.netFcfa);
     if (expectedCashFcfa !== params.expectedCashFcfa) throw new Error("EXPECTED_CHANGED");
 
@@ -112,6 +115,9 @@ export async function disburseFromDayClosure(params: {
   physicalCashFcfa: number;
   validationComment?: string;
 }) {
+  if (isBeforeCashValidation(params.closure.businessDate)) {
+    throw new Error("BEFORE_VALIDATION_START");
+  }
   const shiftSlot =
     params.closure.shiftSlot ??
     inferShiftSlotFromDate(params.closure.closedAt) ??
@@ -145,7 +151,7 @@ export async function disburseFromDayClosure(params: {
       ? unsettled.reduce((sum, row) => sum + row.amountFcfa, 0)
       : params.closure.collectedFcfa;
   const closureNetFcfa = Math.max(0, params.closure.netFcfa);
-  const withheldFcfa = Math.min(closureNetFcfa, await outstandingDoctorShareCashFcfa());
+  const withheldFcfa = Math.min(closureNetFcfa, await closureDoctorShareCashFcfa());
   const expectedCashFcfa = closureNetFcfa - withheldFcfa;
   if (expectedCashFcfa !== params.expectedCashFcfa) throw new Error("EXPECTED_CHANGED");
   const physicalCashFcfa = params.physicalCashFcfa;

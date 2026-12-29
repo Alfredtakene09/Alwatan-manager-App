@@ -10,6 +10,7 @@ import {
 import { prisma } from "./db.js";
 import { countPendingDayClosures } from "./gestionnaire-cash.js";
 import { toBusinessDateBound } from "./cash-shift.js";
+import { CASH_VALIDATION_START, isBeforeCashValidation } from "./cash-validation-start.js";
 import {
   currentPayrollPeriod,
   ensurePayrollForMonth,
@@ -451,7 +452,8 @@ async function computeGlobalCashBalance() {
       const movementWhere = {
         paidById: cashierId,
         status: ClinicExpenseStatus.VALIDATED,
-        createdAt: { gte: since },
+        // Journées jamais validées : leurs dépenses restent dans le solde comme leurs recettes.
+        OR: [{ createdAt: { gte: since } }, { businessDate: { lt: CASH_VALIDATION_START } }],
       };
       const [outflows, entries] = await Promise.all([
         prisma.clinicExpense.aggregate({
@@ -486,12 +488,13 @@ async function computeGlobalCashBalance() {
       paidById: true,
       amountFcfa: true,
       createdAt: true,
+      businessDate: true,
       paidBy: { select: { role: true } },
     },
   });
   for (const row of outsideEntries) {
     const since = lastSettlementByCashier.get(row.paidById) ?? new Date(0);
-    if (row.createdAt < since) continue;
+    if (row.createdAt < since && !isBeforeCashValidation(row.businessDate)) continue;
     if (row.paidBy.role === UserRole.RECEPTIONNISTE) {
       receptionFcfa += row.amountFcfa;
     } else {

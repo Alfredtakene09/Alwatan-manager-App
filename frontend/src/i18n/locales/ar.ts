@@ -373,6 +373,7 @@ export default {
     'Aucune clôture trouvée': 'لا إغلاق موجود',
     '{n} clôture(s)': '{n} إغلاق',
     'Déjà validée': 'مؤكَّدة مسبقاً',
+    'Ancienne — dans le solde': 'قديمة — ضمن الرصيد',
     'Historique des décaissements': 'سجل المدفوعات',
     'Créés auto à la validation — réceptionniste + gestionnaire':
       'تُنشأ تلقائياً عند التأكيد — موظف الاستقبال + المدير',

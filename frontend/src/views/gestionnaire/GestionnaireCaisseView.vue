@@ -50,8 +50,15 @@ type DayClosureRow = {
   comment: string | null
   closedAt: string
   validatedByName: string | null
-  status: 'pending' | 'validated'
+  /** archived : ancienne journée laissée dans le solde, sans validation. */
+  status: 'pending' | 'validated' | 'archived'
 }
+
+const CLOSURE_STATUS_LABELS = {
+  pending: 'En attente',
+  validated: 'Validée',
+  archived: 'Ancienne — dans le solde',
+} as const
 
 type DayClosureCashier = { id: string; name: string }
 
@@ -208,7 +215,7 @@ const dayClosureExportColumns: ExportColumn<DayClosureRow>[] = [
   { header: 'Caisse', value: sourceLabel },
   {
     header: 'Statut',
-    value: (r) => uiText(r.status === 'validated' ? 'Validée' : 'En attente'),
+    value: (r) => uiText(CLOSURE_STATUS_LABELS[r.status]),
   },
   { header: 'Recettes', value: (r) => formatFcfa(r.collectedFcfa) },
   { header: 'Dépenses', value: (r) => formatFcfa(r.expensesFcfa) },
@@ -486,9 +493,13 @@ onMounted(refreshAll)
                   <td>
                     <span
                       class="status-pill"
-                      :class="row.status === 'validated' ? 'status-pill--ok' : 'status-pill--pending'"
+                      :class="{
+                        'status-pill--ok': row.status === 'validated',
+                        'status-pill--pending': row.status === 'pending',
+                        'status-pill--archived': row.status === 'archived',
+                      }"
                     >
-                      {{ uiText(row.status === 'validated' ? 'Validée' : 'En attente') }}
+                      {{ uiText(CLOSURE_STATUS_LABELS[row.status]) }}
                     </span>
                     <span v-if="row.validatedByName" class="caisse-history__time">
                       {{ row.validatedByName }}
@@ -512,7 +523,7 @@ onMounted(refreshAll)
                         @click="closureToValidate = row"
                       />
                     </GestionnaireRowActionGroup>
-                    <span v-else class="validated-check" :title="uiText('Déjà validée')">
+                    <span v-else-if="row.status === 'validated'" class="validated-check" :title="uiText('Déjà validée')">
                       <CheckCircle2 :size="16" />
                     </span>
                   </td>
@@ -988,6 +999,11 @@ onMounted(refreshAll)
 .status-pill--pending {
   background: rgba(37, 99, 235, 0.12);
   color: #1d4ed8;
+}
+
+.status-pill--archived {
+  background: rgba(100, 116, 139, 0.14);
+  color: #475569;
 }
 
 .status-pill--ok {

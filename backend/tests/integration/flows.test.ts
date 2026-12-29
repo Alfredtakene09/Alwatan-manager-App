@@ -711,6 +711,115 @@ describe("Caisse — clôtures et décaissement", () => {
     assert.equal((await api.gest.get(`/gestionnaire/cash/history/${settlement.id}`)).status, 200);
   });
 
+  it("laisse les anciennes journées dans le solde sans les faire valider", async () => {
+    const oldDay = new Date("2026-12-28T00:00:00.000Z");
+    const cashier = fx.users.reception;
+    const doctor = await db.user.findUniqueOrThrow({ where: { id: fx.users.drGyn.id } });
+    const receptionCash = async () =>
+      (await api.gest.get("/gestionnaire/dashboard")).data.kpis.receptionCashFcfa;
+
+    // Ancienne recette jamais décaissée, comme avant la mise en route.
+    const model = await db.invoice.findFirstOrThrow({
+      where: { issuedById: cashier.id, type: "CONSULTATION", status: "PAID" },
+    });
+    const oldInvoice = await db.invoice.create({
+      data: {
+        invoiceNumber: "ANCIENNE-1",
+        patientId: model.patientId,
+        type: "CONSULTATION",
+        status: "PAID",
+        amountFcfa: 500_000,
+        paidAmountFcfa: 500_000,
+        issuedById: cashier.id,
+        paidAt: new Date("2026-12-28T10:00:00.000Z"),
+        createdAt: new Date("2026-12-28T10:00:00.000Z"),
+      },
+    });
+    const cashBefore = await receptionCash();
+    assert.ok(cashBefore > 700);
+    const pendingBefore = (await api.gest.get("/gestionnaire/day-closures")).data.pendingCount;
+    const old = await db.receptionDayClosure.create({
+      data: {
+        receptionistId: cashier.id,
+        businessDate: oldDay,
+        closedAt: new Date("2026-12-28T15:00:00.000Z"),
+        collectedFcfa: 50_000,
+        expensesFcfa: 0,
+        netFcfa: 50_000,
+      },
+    });
+    const oldPharmacy = await db.pharmacyDayClosure.create({
+      data: {
+        pharmacistId: fx.users.pharmacist.id,
+        businessDate: oldDay,
+        salesCount: 1,
+        returnsCount: 0,
+        grossSalesFcfa: 9_000,
+        returnsFcfa: 0,
+        netFcfa: 9_000,
+      },
+    });
+    // Dépense saisie avant le décaissement du test précédent : elle doit rester déduite du solde.
+    const oldExpense = await db.clinicExpense.create({
+      data: {
+        businessDate: oldDay,
+        createdAt: new Date("2026-12-28T10:00:00.000Z"),
+        amountFcfa: 700,
+        label: "Ancienne dépense",
+        paidById: cashier.id,
+        recordedById: cashier.id,
+      },
+    });
+    assert.equal(await receptionCash(), cashBefore - 700);
+
+    const all = (await api.gest.get("/gestionnaire/day-closures")).data;
+    assert.equal(all.pendingCount, pendingBefore);
+    for (const id of [old.id, oldPharmacy.id]) {
+      assert.equal(all.closures.find((row: any) => row.id === id).status, "archived");
+      assert.equal(await openClosure(id), undefined);
+    }
+    for (const [id, source] of [[old.id, "reception"], [oldPharmacy.id, "pharmacie"]]) {
+      const res = await api.gest.post(`/gestionnaire/day-closures/${id}/validate`, {
+        source,
+        expectedCashFcfa: source === "reception" ? 50_000 : 9_000,
+        physicalCashFcfa: 1,
+      });
+      assert.equal(res.status, 409, JSON.stringify(res.data));
+    }
+
+    // Une ancienne part médecin ne baisse pas la somme attendue des nouvelles clôtures.
+    const { closureDoctorShareCashFcfa, outstandingDoctorShareCashFcfa } = await import(
+      "../../src/lib/doctor-share-cash.js"
+    );
+    const [closureShares, allShares] = [
+      await closureDoctorShareCashFcfa(db),
+      await outstandingDoctorShareCashFcfa(db),
+    ];
+    const claim = await db.doctorShareClaim.create({
+      data: {
+        employeeId: doctor.employeeId!,
+        doctorUserId: doctor.id,
+        kind: "CONSULTATION",
+        amountFcfa: 1_200,
+        businessDate: oldDay,
+        status: "SETTLED_CASH",
+        settledAt: new Date("2026-12-28T12:00:00.000Z"),
+        requestedById: doctor.id,
+      },
+    });
+    assert.equal(await closureDoctorShareCashFcfa(db), closureShares);
+    assert.equal(await outstandingDoctorShareCashFcfa(db), allShares + 1_200);
+
+    const { runWithAppDataDeleteUnlock } = await import("../../src/lib/db-delete-guard.js");
+    await runWithAppDataDeleteUnlock("script", async () => {
+      await db.doctorShareClaim.deleteMany({ where: { id: claim.id } });
+      await db.clinicExpense.deleteMany({ where: { id: oldExpense.id } });
+      await db.invoice.deleteMany({ where: { id: oldInvoice.id } });
+      await db.receptionDayClosure.deleteMany({ where: { id: old.id } });
+      await db.pharmacyDayClosure.deleteMany({ where: { id: oldPharmacy.id } });
+    });
+  });
+
   it("valide aussi la clôture de la pharmacie, ventes tardives comprises", async () => {
     assert.equal((await api.pharma.post("/pharmacie/day-closure")).status, 201);
     const row = await db.pharmacyDayClosure.findFirstOrThrow({

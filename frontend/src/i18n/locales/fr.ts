@@ -381,6 +381,7 @@ export default {
     'Aucune clôture trouvée': 'Aucune clôture trouvée',
     '{n} clôture(s)': '{n} clôture(s)',
     'Déjà validée': 'Déjà validée',
+    'Ancienne — dans le solde': 'Ancienne — dans le solde',
     'Historique des décaissements': 'Historique des décaissements',
     'Créés auto à la validation — réceptionniste + gestionnaire':
       'Créés auto à la validation — réceptionniste + gestionnaire',
