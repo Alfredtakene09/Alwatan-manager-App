@@ -29,6 +29,7 @@ import {
   Hospital,
   Plus,
   Handshake,
+  Wallet,
 } from '@lucide/vue'
 import type { AppUserRole } from './roles'
 import { canAccessModule, canManageLabStock, canManagePharmacyCatalog, PHARMACY_MANAGEMENT_ROLES } from './roles'
@@ -517,6 +518,14 @@ const directionOperationalNav: NavSection[] = [
             icon: FileText,
             module: 'comptabilite',
             description: 'Facture unique par parcours patient',
+          },
+          {
+            to: '/gestionnaire/caisse',
+            label: 'Caisse & décaissement',
+            icon: Wallet,
+            module: 'gestionnaire',
+            badgeKey: 'caisse',
+            uiAction: 'comptabilite.decaissement',
           },
           {
             to: '/admin/depenses',

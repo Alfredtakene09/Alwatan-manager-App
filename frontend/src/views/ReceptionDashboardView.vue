@@ -13,6 +13,7 @@ import {
   Stethoscope,
   Banknote,
   Printer,
+  Lock,
   CircleDollarSign,
   BedDouble,
   FlaskConical,
@@ -66,6 +67,7 @@ import {
   buildConsultationReceiptHtml,
   buildDayClosureReceiptHtml,
   cancelPrintWindow,
+  ensurePrintWindow,
   openPrintDocument,
   reservePrintWindow,
   DAY_CLOSURE_GROUPS,
@@ -368,6 +370,8 @@ const stats = ref<ReceptionStats>({
 })
 const loadingStats = ref(false)
 const printingCumul = ref(false)
+const dayClosed = ref(false)
+const closingDay = ref(false)
 const search = ref('')
 const message = ref('')
 const messageType = ref<'success' | 'error'>('success')
@@ -1406,10 +1410,83 @@ function cumulFilterLines(): { label: string; value: string }[] {
   return lines
 }
 
+type DayClosureStatus = {
+  shiftLabel: string | null
+  collectedFcfa: number
+  expensesFcfa: number
+  netFcfa: number
+  closed: boolean
+}
+
+async function fetchDayClosure() {
+  const { data } = await api.get<DayClosureStatus>('/cash-desk/day-closure')
+  dayClosed.value = data.closed
+  return data
+}
+
+async function loadDayClosure() {
+  if (!isReceptionist.value) return
+  try {
+    await fetchDayClosure()
+  } catch {
+    // Le bouton reste actif : le serveur refuse une seconde clôture.
+  }
+}
+
+/** Le cumul du jour sans filtre clôture la journée ; les autres sont de simples impressions. */
+const printClosesDay = computed(
+  () => isReceptionist.value && !dayClosed.value && !hasAppliedListFilters.value,
+)
+
+async function printCumulOrCloseDay() {
+  if (closingDay.value) return
+  if (printClosesDay.value && !(await closeReceptionDay())) return
+  await printRegistrationCumul()
+}
+
+/** Vrai si la journée est clôturée, faux si annulé ou refusé. */
+async function closeReceptionDay(): Promise<boolean> {
+  closingDay.value = true
+  try {
+    // Montants relus au clic : ceux confirmés sont ceux qui seront figés.
+    const snapshot = await fetchDayClosure()
+    if (snapshot.closed) return true
+    const confirmed = await confirmAppModal({
+      type: 'WARNING',
+      title: 'Clôturer la journée',
+      message: translateTemplate(
+        'Confirmer la clôture de la journée ? Encaissements : {collected} Dépenses : {expenses} Net à remettre : {net}{shiftHint} Remettez ensuite la caisse à la comptabilité.',
+        {
+          collected: formatFcfa(snapshot.collectedFcfa),
+          expenses: formatFcfa(snapshot.expensesFcfa),
+          net: formatFcfa(snapshot.netFcfa),
+          shiftHint: snapshot.shiftLabel
+            ? ` ${translateTemplate('Créneau : {slot}', { slot: snapshot.shiftLabel })}`
+            : '',
+        },
+      ),
+      confirmLabel: 'Clôturer',
+      cancelLabel: 'Annuler',
+    })
+    if (!confirmed) return false
+    ensurePrintWindow('80mm')
+    await api.post('/cash-desk/day-closure')
+    dayClosed.value = true
+    return true
+  } catch (error) {
+    cancelPrintWindow()
+    await showApiErrorModal(error, 'Impossible de clôturer la journée.')
+    await loadDayClosure()
+    return false
+  } finally {
+    closingDay.value = false
+  }
+}
+
 async function printRegistrationCumul() {
   if (printingCumul.value) return
   printingCumul.value = true
-  reservePrintWindow('80mm')
+  ensurePrintWindow('80mm')
   try {
     let from = listFrom.value || todayInputValue()
     let to = listTo.value || from
@@ -1533,6 +1610,7 @@ async function refreshAll() {
     loadReceptionists(),
     loadPatients(),
     loadReceptionStats(),
+    loadDayClosure(),
     loadDoctors(),
     loadServices(),
   ])
@@ -2306,11 +2384,11 @@ onUnmounted(clearAlert)
           </UiButton>
           <UiButton
             variant="dark"
-            :icon="Printer"
-            :loading="printingCumul"
-            @click="printRegistrationCumul"
+            :icon="printClosesDay ? Lock : Printer"
+            :loading="printingCumul || closingDay"
+            @click="printCumulOrCloseDay"
           >
-            {{ uiText('Imprimer cumul') }}
+            {{ uiText(printClosesDay ? 'Clôturer la journée' : 'Imprimer cumul') }}
           </UiButton>
           <UiButton
             variant="primary"

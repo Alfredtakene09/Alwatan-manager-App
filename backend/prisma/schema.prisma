@@ -292,6 +292,7 @@ model User {
   receptionCashSettlementsAsAccountant   ReceptionCashSettlement[] @relation("SettlementAccountant")
   receptionDayClosures                   ReceptionDayClosure[]
   receptionDayClosuresValidated          ReceptionDayClosure[]     @relation("DayClosureValidatedBy")
+  pharmacyDayClosuresValidated           PharmacyDayClosure[]      @relation("PharmacyDayClosureValidatedBy")
   clinicExpensesPaid                     ClinicExpense[]           @relation("ExpensePaidBy")
   clinicExpensesRecorded                 ClinicExpense[]           @relation("ExpenseRecordedBy")
   changeTransfersAsRequester             CashChangeTransfer[]      @relation("ChangeRequester")
@@ -910,11 +911,18 @@ model PharmacyDayClosure {
   netFcfa         Int
   closedAt        DateTime @default(now())
   createdAt       DateTime @default(now())
+  /// Validation par le gestionnaire : figée ensuite.
+  validatedAt      DateTime?
+  validatedById    String?
+  expectedCashFcfa Int?
+  physicalCashFcfa Int?
 
-  pharmacist User @relation(fields: [pharmacistId], references: [id])
+  pharmacist  User  @relation(fields: [pharmacistId], references: [id])
+  validatedBy User? @relation("PharmacyDayClosureValidatedBy", fields: [validatedById], references: [id])
 
   @@unique([pharmacistId, businessDate])
   @@index([businessDate])
+  @@index([validatedAt])
 }
 
 model PharmacyExternalClient {
@@ -1018,6 +1026,9 @@ model ReceptionDayClosure {
   validatedAt    DateTime?
   validatedById  String?
   validationComment String?
+  /// Somme attendue (net moins parts médecins) et somme comptée, figées à la validation.
+  expectedCashFcfa Int?
+  physicalCashFcfa Int?
   /// Décaissement créé automatiquement à la validation
   settlementId   String?             @unique
 

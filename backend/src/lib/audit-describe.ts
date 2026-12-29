@@ -92,6 +92,7 @@ const ROUTE_LABELS: Array<[string, string]> = [
   ["DELETE /admin/expenses/:id", "Suppression d'une dépense"],
   ["PATCH /admin/expenses/:id/validate", "Validation d'une dépense"],
   ["PATCH /admin/expenses/:id/reject", "Rejet d'une dépense"],
+  ["POST /gestionnaire/day-closures/:id/validate", "Validation d'une clôture et décaissement"],
   ["POST /gestionnaire/expenses", "Enregistrement d'une dépense"],
   ["PUT /gestionnaire/expenses/:id", "Modification d'une dépense"],
   ["DELETE /gestionnaire/expenses/:id", "Suppression d'une dépense"],
@@ -198,6 +199,8 @@ const BUSINESS_ACTION_LABELS: Record<string, string> = {
   "PAY EmployeePayroll": "Paiement d'un salaire",
   "CANCEL_PAY EmployeePayroll": "Annulation d'un paiement de salaire",
   "CLOSE PharmacyDayClosure": "Clôture de la journée de la pharmacie",
+  "PHARMACY_DAY_CLOSURE_VALIDATED PharmacyDayClosure": "Validation de la clôture de la pharmacie",
+  "RECEPTION_DAY_CLOSURE_VALIDATED ReceptionDayClosure": "Validation de la clôture de la réception",
   "EXAM_RECLAMATION_REFUNDED ExamReclamation": "Remboursement d'une réclamation d'examen",
 };
 

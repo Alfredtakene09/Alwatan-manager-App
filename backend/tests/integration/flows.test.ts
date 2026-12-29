@@ -664,6 +664,85 @@ describe("Corbeille des suppressions", () => {
   });
 });
 
+describe("Caisse — clôtures et décaissement", () => {
+  const openClosure = async (id: string) => {
+    const res = await api.gest.get("/gestionnaire/day-closures?status=pending");
+    assert.equal(res.status, 200, JSON.stringify(res.data));
+    return res.data.closures.find((row: any) => row.id === id);
+  };
+
+  it("compte l'argent reçu après la clôture et fige la somme saisie", async () => {
+    const closed = await api.recep.post("/cash-desk/day-closure", {});
+    assert.equal(closed.status, 201, JSON.stringify(closed.data));
+    const id = closed.data.closure.id;
+    const before = await openClosure(id);
+    assert.equal((await api.recep.get("/gestionnaire/day-closures")).status, 403);
+
+    const late = await api.recep.post("/patients/register-consultation", {
+      ...patient("Tardif"),
+      service: "Gynécologie",
+      doctorId: fx.users.drGyn.id,
+    });
+    assert.ok(late.status < 300, JSON.stringify(late.data));
+    const after = await openClosure(id);
+    assert.equal(after.collectedFcfa, before.collectedFcfa + FEES.gynConsultation);
+
+    const url = `/gestionnaire/day-closures/${id}/validate`;
+    const body = {
+      source: "reception",
+      expectedCashFcfa: after.expectedCashFcfa,
+      physicalCashFcfa: after.expectedCashFcfa + 500,
+    };
+    assert.equal((await api.gest.post(url, { ...body, physicalCashFcfa: undefined })).status, 400);
+    assert.equal((await api.gest.post(url, { ...body, expectedCashFcfa: 1 })).status, 409);
+
+    // Double clic : une validation passe, l'autre est refusée.
+    const results = await Promise.all([api.gest.post(url, body), api.gest.post(url, body)]);
+    assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+    assert.equal((await api.gest.post(url, { ...body, physicalCashFcfa: 1 })).status, 409);
+
+    const saved = await db.receptionDayClosure.findUniqueOrThrow({ where: { id } });
+    assert.equal(saved.physicalCashFcfa, body.physicalCashFcfa);
+    assert.equal(saved.expectedCashFcfa, body.expectedCashFcfa);
+    const settlement = await db.receptionCashSettlement.findUniqueOrThrow({
+      where: { id: saved.settlementId! },
+    });
+    assert.equal(settlement.disbursementFcfa, body.physicalCashFcfa);
+    assert.equal((await api.gest.get(`/gestionnaire/cash/history/${settlement.id}`)).status, 200);
+  });
+
+  it("valide aussi la clôture de la pharmacie, ventes tardives comprises", async () => {
+    assert.equal((await api.pharma.post("/pharmacie/day-closure")).status, 201);
+    const row = await db.pharmacyDayClosure.findFirstOrThrow({
+      where: { pharmacistId: fx.users.pharmacist.id },
+    });
+    const sale = await api.pharma.post("/pharmacie", {
+      items: [{ productId: fx.product.id, quantity: 1 }],
+    });
+    assert.ok(sale.status < 300, JSON.stringify(sale.data));
+
+    const open = await openClosure(row.id);
+    assert.equal(open.source, "pharmacie");
+    assert.equal(open.expectedCashFcfa, row.netFcfa + sale.data.total);
+
+    const url = `/gestionnaire/day-closures/${row.id}/validate`;
+    const body = {
+      source: "pharmacie",
+      expectedCashFcfa: open.expectedCashFcfa,
+      physicalCashFcfa: open.expectedCashFcfa - 100,
+    };
+    const results = await Promise.all([api.gest.post(url, body), api.gest.post(url, body)]);
+    assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+
+    const history = await api.gest.get(`/gestionnaire/cash/history?from=${today}&to=${today}`);
+    assert.equal(
+      history.data.rows.find((r: any) => r.id === row.id)?.amountFcfa,
+      body.physicalCashFcfa,
+    );
+    assert.equal((await api.gest.get(`/gestionnaire/cash/history/${row.id}`)).status, 200);
+  });
+});
+
 describe("Audit global des flux sur les données de test", () => {
   it("ne trouve aucun écart", () => {
     const result = spawnSync("npx", ["tsx", "scripts/audit-flows.ts", today, today], {

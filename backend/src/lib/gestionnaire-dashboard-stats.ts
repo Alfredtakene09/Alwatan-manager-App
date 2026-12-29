@@ -8,6 +8,7 @@ import {
   UserRole,
 } from "@prisma/client";
 import { prisma } from "./db.js";
+import { countPendingDayClosures } from "./gestionnaire-cash.js";
 import { toBusinessDateBound } from "./cash-shift.js";
 import {
   currentPayrollPeriod,
@@ -615,7 +616,7 @@ export async function buildGestionnaireDashboardOverview(range?: DashboardDateRa
       },
     }),
     buildCashAlerts(),
-    prisma.receptionDayClosure.count({ where: { validatedAt: null } }),
+    countPendingDayClosures(),
     prisma.receptionCashSettlement.findMany({
       where: {
         receptionist: { role: { not: UserRole.RECEPTIONNISTE } },
@@ -708,7 +709,7 @@ export async function buildGestionnaireNavBadges() {
         ...payrollCountedWhere,
       },
     }),
-    prisma.receptionDayClosure.count({ where: { validatedAt: null } }),
+    countPendingDayClosures(),
     countPendingDoctorOvertime(),
   ]);
   return {

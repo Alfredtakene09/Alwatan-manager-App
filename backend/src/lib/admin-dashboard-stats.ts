@@ -6,6 +6,7 @@ import {
   VisitStatus,
 } from "@prisma/client";
 import { prisma } from "./db.js";
+import { countPendingDayClosures } from "./gestionnaire-cash.js";
 import { toBusinessDateBound } from "./cash-shift.js";
 import { labsPendingApprovalWhere } from "./lab-notes.js";
 import { startOfDay, sumCollectedBreakdown } from "./revenue-stats.js";
@@ -539,7 +540,7 @@ export async function buildAdminDashboardOverview(range?: DashboardDateRange) {
       },
     }),
     prisma.product.count({ where: { quantity: { lte: 5 }, active: true } }),
-    prisma.receptionDayClosure.count({ where: { validatedAt: null } }),
+    countPendingDayClosures(),
     prisma.clinicExpense.findMany({
       where: { status: ClinicExpenseStatus.VALIDATED, validatedAt: { not: null } },
       orderBy: { validatedAt: "desc" },
@@ -759,7 +760,7 @@ export async function buildAdminNavBadges() {
         ...payrollCountedWhere,
       },
     }),
-    prisma.receptionDayClosure.count({ where: { validatedAt: null } }),
+    countPendingDayClosures(),
   ]);
   return { depenses: pendingExpenses, salaires: unpaidPayroll, caisse: pendingDayClosures };
 }

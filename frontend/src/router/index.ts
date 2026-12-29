@@ -189,7 +189,7 @@ const router = createRouter({
         },
         {
           path: 'comptabilite/compte-rendu-caisse',
-          redirect: { name: 'dashboard' },
+          redirect: '/gestionnaire/caisse',
         },
         {
           path: 'comptabilite/factures',
@@ -424,9 +424,11 @@ const router = createRouter({
         },
         {
           path: 'gestionnaire/caisse',
-          redirect: { name: 'dashboard' },
+          name: 'gestionnaire-caisse',
+          component: () => import('@/views/gestionnaire/GestionnaireCaisseView.vue'),
+          meta: { module: 'gestionnaire', uiAction: 'comptabilite.decaissement' },
         },
-        // Livre-journal et caisse gestionnaire supprimés : anciens liens vers le tableau de bord.
+        // Livre-journal supprimé : ancien lien vers le tableau de bord.
         { path: 'gestionnaire/livre-journal', redirect: { name: 'dashboard' } },
         { path: 'gestionnaire/depenses', redirect: '/admin/depenses' },
         { path: 'gestionnaire/depenses/categories', redirect: '/admin/depenses' },

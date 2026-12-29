@@ -324,6 +324,7 @@ async function clearOptionalUserLinks(
     tx.hospitalization.updateMany({ where: { accountantId: userId }, data: { accountantId: null } }),
     tx.hospitalization.updateMany({ where: { attendingDoctorId: userId }, data: { attendingDoctorId: null } }),
     tx.receptionDayClosure.updateMany({ where: { validatedById: userId }, data: { validatedById: null } }),
+    tx.pharmacyDayClosure.updateMany({ where: { validatedById: userId }, data: { validatedById: null } }),
     tx.clinicExpense.updateMany({ where: { validatedById: userId }, data: { validatedById: null } }),
     tx.employeePayroll.updateMany({ where: { paidById: userId }, data: { paidById: null } }),
     tx.doctorOvertimeEntry.updateMany({ where: { validatedById: userId }, data: { validatedById: null } }),

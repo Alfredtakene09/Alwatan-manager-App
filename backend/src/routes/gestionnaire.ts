@@ -37,9 +37,22 @@ import {
   syncEmployeeJobTitles,
 } from "../lib/employee-job-titles-sync.js";
 import { buildGestionnaireDashboardOverview, buildGestionnaireNavBadges } from "../lib/gestionnaire-dashboard-stats.js";
-import { refreshUnvalidatedDayClosureForExpense } from "../lib/cashier-personal-stats.js";
+import {
+  refreshUnvalidatedDayClosure,
+  refreshUnvalidatedDayClosureForExpense,
+} from "../lib/cashier-personal-stats.js";
+import {
+  countPendingDayClosures,
+  disburseFromDayClosure,
+  getDisbursementDetail,
+  listDisbursementHistory,
+  refreshUnvalidatedPharmacyClosure,
+  validatePharmacyClosure,
+} from "../lib/gestionnaire-cash.js";
+import { outstandingDoctorShareCashFcfa } from "../lib/doctor-share-cash.js";
 import { buildAdminDashboardOverview } from "../lib/admin-dashboard-stats.js";
 import {
+  isValidBusinessDate,
   toBusinessDateBound,
   formatBusinessDate,
   parseBusinessDate,
@@ -313,6 +326,25 @@ router.get("/dashboard", async (_req, res) => {
 
 router.get("/nav-badges", async (_req, res) => {
   return res.json(await buildGestionnaireNavBadges());
+});
+
+router.get("/cash/history", requireUiAction("comptabilite.decaissement"), async (req, res) => {
+  const rows = await listDisbursementHistory({
+    from: typeof req.query.from === "string" ? req.query.from : undefined,
+    to: typeof req.query.to === "string" ? req.query.to : undefined,
+  });
+  return res.json({ rows });
+});
+
+router.get("/cash/history/:id", requireUiAction("comptabilite.decaissement"), async (req, res) => {
+  try {
+    return res.json(await getDisbursementDetail(String(req.params.id)));
+  } catch (error) {
+    if (error instanceof Error && error.message === "NOT_FOUND") {
+      return res.status(404).json({ error: "Décaissement introuvable" });
+    }
+    throw error;
+  }
 });
 
 router.get("/expense-categories", async (_req, res) => {
@@ -1361,6 +1393,185 @@ router.put("/services/:id", async (req, res) => {
       return res.status(400).json({ error: "Un ou plusieurs médecins sont invalides." });
     }
     return res.status(400).json({ error: "Mise à jour impossible — nom invalide ou déjà utilisé." });
+  }
+});
+
+// ─── Clôtures de journée (réception et pharmacie) ───────────────────
+
+const closureUserSelect = { select: { id: true, firstName: true, lastName: true } } as const;
+const personName = (user: { firstName: string; lastName: string } | null) =>
+  user ? `${user.firstName} ${user.lastName}`.trim() : null;
+
+router.get("/day-closures", requireUiAction("comptabilite.decaissement"), async (req, res) => {
+  try {
+    const from = typeof req.query.from === "string" ? req.query.from : "";
+    const to = typeof req.query.to === "string" ? req.query.to : "";
+    const userId = typeof req.query.userId === "string" ? req.query.userId : "";
+    const status = req.query.status;
+
+    // businessDate : colonne SQL date, bornes incluses.
+    const where = {
+      ...(status === "pending" ? { validatedAt: null } : {}),
+      ...(status === "validated" ? { validatedAt: { not: null } } : {}),
+      businessDate: {
+        ...(isValidBusinessDate(from) ? { gte: parseBusinessDate(from) } : {}),
+        ...(isValidBusinessDate(to) ? { lte: parseBusinessDate(to) } : {}),
+      },
+    };
+    const loadClosures = () =>
+      Promise.all([
+        prisma.receptionDayClosure.findMany({
+          where: { ...where, ...(userId ? { receptionistId: userId } : {}) },
+          include: { receptionist: closureUserSelect, validatedBy: closureUserSelect },
+          orderBy: { closedAt: "desc" },
+          take: 500,
+        }),
+        prisma.pharmacyDayClosure.findMany({
+          where: { ...where, ...(userId ? { pharmacistId: userId } : {}) },
+          include: { pharmacist: closureUserSelect, validatedBy: closureUserSelect },
+          orderBy: { closedAt: "desc" },
+          take: 500,
+        }),
+      ]);
+
+    let [reception, pharmacy] = await loadClosures();
+    const openReception = reception.filter((row) => !row.validatedAt && !row.settlementId);
+    const openPharmacy = pharmacy.filter((row) => !row.validatedAt);
+    if (openReception.length || openPharmacy.length) {
+      await Promise.all([
+        ...openReception.map((row) =>
+          refreshUnvalidatedDayClosure(row.receptionistId, row.businessDate),
+        ),
+        ...openPharmacy.map((row) => refreshUnvalidatedPharmacyClosure(row.id)),
+      ]);
+      [reception, pharmacy] = await loadClosures();
+    }
+
+    const [doctorSharesFcfa, pendingCount, receptionists, receptionAuthors, pharmacyAuthors] =
+      await Promise.all([
+        outstandingDoctorShareCashFcfa(),
+        countPendingDayClosures(),
+        prisma.user.findMany({
+          where: { role: UserRole.RECEPTIONNISTE, active: true },
+          ...closureUserSelect,
+        }),
+        prisma.receptionDayClosure.findMany({
+          distinct: ["receptionistId"],
+          select: { receptionist: closureUserSelect },
+        }),
+        prisma.pharmacyDayClosure.findMany({
+          distinct: ["pharmacistId"],
+          select: { pharmacist: closureUserSelect },
+        }),
+      ]);
+
+    const closures = [
+      ...reception.map((row) => ({
+        id: row.id,
+        source: "reception" as const,
+        cashierName: personName(row.receptionist),
+        businessDate: formatBusinessDate(row.businessDate),
+        collectedFcfa: row.collectedFcfa,
+        expensesFcfa: row.expensesFcfa,
+        netFcfa: row.netFcfa,
+        expectedCashFcfa: row.validatedAt
+          ? row.expectedCashFcfa
+          : Math.max(0, row.netFcfa - doctorSharesFcfa),
+        physicalCashFcfa: row.physicalCashFcfa,
+        comment: row.comment,
+        closedAt: row.closedAt.toISOString(),
+        validatedByName: personName(row.validatedBy),
+        status: row.validatedAt ? "validated" : "pending",
+      })),
+      ...pharmacy.map((row) => ({
+        id: row.id,
+        source: "pharmacie" as const,
+        cashierName: personName(row.pharmacist),
+        businessDate: formatBusinessDate(row.businessDate),
+        collectedFcfa: row.netFcfa,
+        expensesFcfa: 0,
+        netFcfa: row.netFcfa,
+        expectedCashFcfa: row.validatedAt ? row.expectedCashFcfa : Math.max(0, row.netFcfa),
+        physicalCashFcfa: row.physicalCashFcfa,
+        comment: null,
+        closedAt: row.closedAt.toISOString(),
+        validatedByName: personName(row.validatedBy),
+        status: row.validatedAt ? "validated" : "pending",
+      })),
+    ].sort(
+      (a, b) => a.status.localeCompare(b.status) || b.closedAt.localeCompare(a.closedAt),
+    );
+
+    const cashiers = new Map(
+      [
+        ...receptionists,
+        ...receptionAuthors.map((row) => row.receptionist),
+        ...pharmacyAuthors.map((row) => row.pharmacist),
+      ].map((user) => [user.id, { id: user.id, name: personName(user)! }]),
+    );
+
+    return res.json({
+      closures,
+      cashiers: [...cashiers.values()].sort((a, b) => a.name.localeCompare(b.name, "fr")),
+      pendingCount,
+    });
+  } catch (error) {
+    console.error("[gestionnaire/day-closures]", error);
+    return res.status(500).json({ error: "Impossible de charger les clôtures." });
+  }
+});
+
+/** Somme comptée saisie une seule fois : aucune route ne la modifie ensuite. */
+router.post("/day-closures/:id/validate", requireUiAction("comptabilite.decaissement"), async (req, res) => {
+  const user = req.user!;
+  const id = String(req.params.id);
+  try {
+    const body = z
+      .object({
+        source: z.enum(["reception", "pharmacie"]),
+        expectedCashFcfa: z.number().int().min(0),
+        physicalCashFcfa: z.number().int().min(0).max(1_000_000_000),
+      })
+      .parse(req.body);
+
+    if (body.source === "pharmacie") {
+      await validatePharmacyClosure({
+        id,
+        gestionnaireId: user.id,
+        expectedCashFcfa: body.expectedCashFcfa,
+        physicalCashFcfa: body.physicalCashFcfa,
+      });
+      return res.json({ settlementId: id });
+    }
+
+    const existing = await prisma.receptionDayClosure.findUnique({ where: { id } });
+    if (!existing) throw new Error("NOT_FOUND");
+    if (existing.validatedAt) throw new Error("ALREADY_VALIDATED");
+    await refreshUnvalidatedDayClosure(existing.receptionistId, existing.businessDate);
+    const closure = await prisma.receptionDayClosure.findUniqueOrThrow({ where: { id } });
+    const result = await disburseFromDayClosure({
+      closure,
+      gestionnaireId: user.id,
+      expectedCashFcfa: body.expectedCashFcfa,
+      physicalCashFcfa: body.physicalCashFcfa,
+    });
+    return res.json({ settlementId: result.settlementId });
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ error: "Indiquez la somme réellement encaissée." });
+    }
+    const code = error instanceof Error ? error.message : "";
+    if (code === "NOT_FOUND") return res.status(404).json({ error: "Clôture introuvable." });
+    if (code === "ALREADY_VALIDATED") {
+      return res.status(409).json({ error: "Cette clôture est déjà validée." });
+    }
+    if (code === "EXPECTED_CHANGED") {
+      return res.status(409).json({
+        error: "Le montant attendu a changé depuis l'affichage. Vérifiez-le, puis recommencez.",
+      });
+    }
+    console.error("[gestionnaire/day-closures/validate]", error);
+    return res.status(500).json({ error: "Impossible de valider la clôture." });
   }
 });
 

@@ -7,7 +7,13 @@ import {
   sumCollectedBreakdown,
   type CollectedBreakdown,
 } from "./revenue-stats.js";
-import { formatBusinessDate, getShiftWindow, parseBusinessDate } from "./cash-shift.js";
+import {
+  formatBusinessDate,
+  getShiftWindow,
+  parseBusinessDate,
+  startOfLocalDay,
+} from "./cash-shift.js";
+import { buildDayClosureSalesSummary } from "./day-closure-sales.js";
 
 /** Dépenses rejetées ou désactivées : hors total et hors solde de caisse. */
 export const countedClinicExpenseStatus = {
@@ -131,7 +137,21 @@ export function netAfterExpenses(collectedFcfa: number, expensesFcfa: number, en
   return netAfterCashMovements(collectedFcfa, expensesFcfa, entriesFcfa);
 }
 
-/** Recalcule les dépenses du solde ouvert. Les recettes déjà figées ne sont pas réécrites. */
+/**
+ * Bornes locales du jour clôturé, ou null si la clôture a été faite un autre jour :
+ * les anciennes clôtures portent une date décalée d'un jour, les recalculer les fausserait.
+ */
+export function closureDayBounds(closure: { businessDate: Date; closedAt: Date }) {
+  const from = startOfLocalDay(closure.businessDate);
+  const to = new Date(from);
+  to.setDate(to.getDate() + 1);
+  return closure.closedAt >= from && closure.closedAt < to ? { from, to } : null;
+}
+
+/**
+ * Met à jour le solde ouvert : dépenses, et encaissements faits après la clôture.
+ * Les recettes ne baissent jamais ici : une facture supprimée ne retire pas l'argent déjà reçu.
+ */
 export async function refreshUnvalidatedDayClosure(cashierId: string, businessDate: Date) {
   const closure = await prisma.receptionDayClosure.findUnique({
     where: {
@@ -142,14 +162,32 @@ export async function refreshUnvalidatedDayClosure(cashierId: string, businessDa
     },
   });
   if (!closure || closure.validatedAt || closure.settlementId) return;
+  const bounds = closureDayBounds(closure);
+  if (!bounds) return;
 
-  const expenses = await sumExpensesForCashierOnDate(cashierId, businessDate);
-  const netFcfa = netAfterExpenses(closure.collectedFcfa, expenses.totalFcfa, expenses.inflowFcfa);
-  if (closure.expensesFcfa === expenses.totalFcfa && closure.netFcfa === netFcfa) return;
+  const [expenses, sales, collected] = await Promise.all([
+    sumExpensesForCashierOnDate(cashierId, businessDate),
+    buildDayClosureSalesSummary(cashierId, bounds.from, bounds.to),
+    aggregateCollectedForCashier(cashierId, bounds.from, bounds.to),
+  ]);
+  const collectedFcfa = Math.max(
+    closure.collectedFcfa,
+    sales.collectedFcfa || collected.totalFcfa,
+  );
+  const netFcfa = netAfterExpenses(collectedFcfa, expenses.totalFcfa, expenses.inflowFcfa);
+  if (
+    closure.collectedFcfa === collectedFcfa &&
+    closure.expensesFcfa === expenses.totalFcfa &&
+    closure.netFcfa === netFcfa
+  ) {
+    return;
+  }
 
-  await prisma.receptionDayClosure.update({
-    where: { id: closure.id },
+  // updateMany : ne réécrit pas une clôture validée entre-temps.
+  await prisma.receptionDayClosure.updateMany({
+    where: { id: closure.id, validatedAt: null },
     data: {
+      collectedFcfa,
       expensesFcfa: expenses.totalFcfa,
       netFcfa,
     },
