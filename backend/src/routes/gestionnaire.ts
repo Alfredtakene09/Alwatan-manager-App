@@ -36,12 +36,17 @@ import {
   serializeJobTitlesWithUsage,
   syncEmployeeJobTitles,
 } from "../lib/employee-job-titles-sync.js";
-import { buildGestionnaireDashboardOverview, buildGestionnaireNavBadges } from "../lib/gestionnaire-dashboard-stats.js";
+import {
+  buildGestionnaireDashboardOverview,
+  buildGestionnaireNavBadges,
+  computeGlobalCashBalance,
+} from "../lib/gestionnaire-dashboard-stats.js";
 import {
   refreshUnvalidatedDayClosure,
   refreshUnvalidatedDayClosureForExpense,
 } from "../lib/cashier-personal-stats.js";
 import {
+  correctClosureCash,
   countPendingDayClosures,
   disburseFromDayClosure,
   getDisbursementDetail,
@@ -1460,10 +1465,11 @@ router.get("/day-closures", requireUiAction("comptabilite.decaissement"), async 
       [reception, pharmacy] = await loadClosures();
     }
 
-    const [doctorSharesFcfa, pendingCount, receptionists, receptionAuthors, pharmacyAuthors] =
+    const [doctorSharesFcfa, pendingCount, balance, receptionists, receptionAuthors, pharmacyAuthors] =
       await Promise.all([
         closureDoctorShareCashFcfa(),
         countPendingDayClosures(),
+        computeGlobalCashBalance(),
         prisma.user.findMany({
           where: { role: UserRole.RECEPTIONNISTE, active: true },
           ...closureUserSelect,
@@ -1531,6 +1537,7 @@ router.get("/day-closures", requireUiAction("comptabilite.decaissement"), async 
       closures,
       cashiers: [...cashiers.values()].sort((a, b) => a.name.localeCompare(b.name, "fr")),
       pendingCount,
+      receptionCashFcfa: balance.receptionFcfa,
     });
   } catch (error) {
     console.error("[gestionnaire/day-closures]", error);
@@ -1538,7 +1545,7 @@ router.get("/day-closures", requireUiAction("comptabilite.decaissement"), async 
   }
 });
 
-/** Somme comptée saisie une seule fois : aucune route ne la modifie ensuite. */
+/** Montant réel d'un versement ; currentCashFcfa accompagne la correction d'un montant déjà saisi. */
 router.post("/day-closures/:id/validate", requireUiAction("comptabilite.decaissement"), async (req, res) => {
   const user = req.user!;
   const id = String(req.params.id);
@@ -1548,8 +1555,21 @@ router.post("/day-closures/:id/validate", requireUiAction("comptabilite.decaisse
         source: z.enum(["reception", "pharmacie"]),
         expectedCashFcfa: z.number().int().min(0),
         physicalCashFcfa: z.number().int().min(0).max(1_000_000_000),
+        currentCashFcfa: z.number().int().min(0).nullish(),
       })
       .parse(req.body);
+
+    if (body.currentCashFcfa != null) {
+      return res.json(
+        await correctClosureCash({
+          id,
+          source: body.source,
+          gestionnaireId: user.id,
+          currentCashFcfa: body.currentCashFcfa,
+          physicalCashFcfa: body.physicalCashFcfa,
+        }),
+      );
+    }
 
     if (body.source === "pharmacie") {
       await validatePharmacyClosure({
@@ -1581,6 +1601,11 @@ router.post("/day-closures/:id/validate", requireUiAction("comptabilite.decaisse
     if (code === "NOT_FOUND") return res.status(404).json({ error: "Clôture introuvable." });
     if (code === "ALREADY_VALIDATED") {
       return res.status(409).json({ error: "Cette clôture est déjà validée." });
+    }
+    if (code === "AMOUNT_CHANGED") {
+      return res.status(409).json({
+        error: "Ce montant a été modifié entre-temps. Actualisez, puis recommencez.",
+      });
     }
     if (code === "BEFORE_VALIDATION_START") {
       return res.status(409).json({

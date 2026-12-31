@@ -8,9 +8,8 @@ import {
   UserRole,
 } from "@prisma/client";
 import { prisma } from "./db.js";
-import { countPendingDayClosures } from "./gestionnaire-cash.js";
+import { closureVersementsFcfa, countPendingDayClosures } from "./gestionnaire-cash.js";
 import { toBusinessDateBound } from "./cash-shift.js";
-import { CASH_VALIDATION_START, isBeforeCashValidation } from "./cash-validation-start.js";
 import {
   currentPayrollPeriod,
   ensurePayrollForMonth,
@@ -400,7 +399,7 @@ async function buildDailyFlow(days: number) {
   );
 }
 
-async function computeGlobalCashBalance() {
+export async function computeGlobalCashBalance() {
   const unsettled = await prisma.invoice.findMany({
     where: {
       type: { in: COLLECTED_INVOICE_TYPES },
@@ -432,79 +431,90 @@ async function computeGlobalCashBalance() {
     byCashier.set(invoice.issuedById, current);
   }
 
-  const settlements = await prisma.receptionCashSettlement.findMany({
-    orderBy: { settledAt: "desc" },
-    select: { receptionistId: true, settledAt: true },
-  });
+  const [settlements, countedClosures, movements] = await Promise.all([
+    // Décaissements hors clôture : l'argent est sorti, avec les dépenses d'avant.
+    prisma.receptionCashSettlement.findMany({
+      where: { dayClosure: null },
+      orderBy: { settledAt: "desc" },
+      select: { receptionistId: true, settledAt: true },
+    }),
+    prisma.receptionDayClosure.findMany({
+      where: { validatedAt: { not: null } },
+      select: { receptionistId: true, businessDate: true, validatedAt: true },
+    }),
+    prisma.clinicExpense.findMany({
+      where: { status: ClinicExpenseStatus.VALIDATED },
+      select: {
+        paidById: true,
+        amountFcfa: true,
+        flow: true,
+        createdAt: true,
+        businessDate: true,
+        paidBy: { select: { role: true } },
+      },
+    }),
+  ]);
   const lastSettlementByCashier = new Map<string, Date>();
   for (const row of settlements) {
     if (!lastSettlementByCashier.has(row.receptionistId)) {
       lastSettlementByCashier.set(row.receptionistId, row.settledAt);
     }
   }
+  const dayKey = (cashierId: string, businessDate: Date) =>
+    `${cashierId}|${businessDate.toISOString()}`;
+  const countedAt = new Map(
+    countedClosures.map((row) => [dayKey(row.receptionistId, row.businessDate), row.validatedAt!]),
+  );
+  const cashierIds = new Set([
+    ...byCashier.keys(),
+    ...countedClosures.map((row) => row.receptionistId),
+  ]);
 
   let receptionFcfa = 0;
   let comptableFcfa = 0;
+  const add = (role: UserRole, amountFcfa: number) => {
+    if (role === UserRole.RECEPTIONNISTE) receptionFcfa += amountFcfa;
+    else comptableFcfa += amountFcfa;
+  };
 
-  await Promise.all(
-    [...byCashier.entries()].map(async ([cashierId, bucket]) => {
-      const since = lastSettlementByCashier.get(cashierId) ?? new Date(0);
-      const movementWhere = {
-        paidById: cashierId,
-        status: ClinicExpenseStatus.VALIDATED,
-        // Journées jamais validées : leurs dépenses restent dans le solde comme leurs recettes.
-        OR: [{ createdAt: { gte: since } }, { businessDate: { lt: CASH_VALIDATION_START } }],
-      };
-      const [outflows, entries] = await Promise.all([
-        prisma.clinicExpense.aggregate({
-          where: { ...movementWhere, flow: { not: ClinicExpenseFlow.ENTREE } },
-          _sum: { amountFcfa: true },
-        }),
-        prisma.clinicExpense.aggregate({
-          where: { ...movementWhere, flow: ClinicExpenseFlow.ENTREE },
-          _sum: { amountFcfa: true },
-        }),
-      ]);
-      const net = netAfterExpenses(
-        bucket.grossFcfa,
-        outflows._sum.amountFcfa ?? 0,
-        entries._sum.amountFcfa ?? 0,
-      );
-      if (bucket.role === UserRole.RECEPTIONNISTE) {
-        receptionFcfa += net;
-      } else {
-        comptableFcfa += net;
-      }
-    }),
-  );
-
-  const outsideEntries = await prisma.clinicExpense.findMany({
-    where: {
-      status: ClinicExpenseStatus.VALIDATED,
-      flow: ClinicExpenseFlow.ENTREE,
-      ...(byCashier.size > 0 ? { paidById: { notIn: [...byCashier.keys()] } } : {}),
-    },
-    select: {
-      paidById: true,
-      amountFcfa: true,
-      createdAt: true,
-      businessDate: true,
-      paidBy: { select: { role: true } },
-    },
-  });
-  for (const row of outsideEntries) {
-    const since = lastSettlementByCashier.get(row.paidById) ?? new Date(0);
-    if (row.createdAt < since && !isBeforeCashValidation(row.businessDate)) continue;
-    if (row.paidBy.role === UserRole.RECEPTIONNISTE) {
-      receptionFcfa += row.amountFcfa;
-    } else {
-      comptableFcfa += row.amountFcfa;
-    }
+  const movementsByCashier = new Map<string, { role: UserRole; outFcfa: number; inFcfa: number }>();
+  for (const row of movements) {
+    const since = lastSettlementByCashier.get(row.paidById);
+    if (since && row.createdAt < since) continue;
+    // Le montant réel d'une journée tient déjà compte des dépenses saisies avant lui.
+    const counted = countedAt.get(dayKey(row.paidById, row.businessDate));
+    if (counted && row.createdAt <= counted) continue;
+    const current = movementsByCashier.get(row.paidById) ?? {
+      role: row.paidBy.role,
+      outFcfa: 0,
+      inFcfa: 0,
+    };
+    if (row.flow === ClinicExpenseFlow.ENTREE) current.inFcfa += row.amountFcfa;
+    else current.outFcfa += row.amountFcfa;
+    movementsByCashier.set(row.paidById, current);
+  }
+  for (const id of new Set([...byCashier.keys(), ...movementsByCashier.keys()])) {
+    const bucket = byCashier.get(id);
+    const moved = movementsByCashier.get(id);
+    // Hors caissiers, seules les entrées comptent ; une caisse ne passe pas sous zéro.
+    const outFcfa = cashierIds.has(id) ? (moved?.outFcfa ?? 0) : 0;
+    add(
+      (bucket ?? moved)!.role,
+      netAfterExpenses(bucket?.grossFcfa ?? 0, outFcfa, moved?.inFcfa ?? 0),
+    );
   }
 
-  const doctorSharesFcfa = await outstandingDoctorShareCashFcfa();
+  const [doctorSharesFcfa, versements] = await Promise.all([
+    outstandingDoctorShareCashFcfa(),
+    closureVersementsFcfa(),
+  ]);
+  const balance = deductSharesFromCashBalances(receptionFcfa, comptableFcfa, doctorSharesFcfa);
+  // Après les parts médecins : les montants réels en sont déjà nets, la pharmacie n'en a pas.
+  const versementsFcfa = versements.receptionFcfa + versements.pharmacyFcfa;
   return {
-    ...deductSharesFromCashBalances(receptionFcfa, comptableFcfa, doctorSharesFcfa),
+    ...balance,
+    receptionFcfa: balance.receptionFcfa + versementsFcfa,
+    totalFcfa: balance.totalFcfa + versementsFcfa,
     doctorSharesFcfa,
   };
 }

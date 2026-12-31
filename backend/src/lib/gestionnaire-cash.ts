@@ -57,6 +57,32 @@ export async function refreshUnvalidatedPharmacyClosure(id: string) {
   });
 }
 
+/**
+ * Versements présents dans le solde. Une clôture y entre sans validation : la pharmacie pour
+ * ses ventes nettes, la réception par ses factures ouvertes (computeGlobalCashBalance).
+ * Dès que le gestionnaire saisit le montant réel, c'est lui qui compte.
+ */
+export async function closureVersementsFcfa() {
+  const [pharmacyOpen, pharmacyCounted, receptionCounted] = await Promise.all([
+    prisma.pharmacyDayClosure.aggregate({
+      where: { validatedAt: null },
+      _sum: { netFcfa: true },
+    }),
+    prisma.pharmacyDayClosure.aggregate({
+      where: { validatedAt: { not: null } },
+      _sum: { physicalCashFcfa: true },
+    }),
+    prisma.receptionDayClosure.aggregate({
+      where: { validatedAt: { not: null } },
+      _sum: { physicalCashFcfa: true },
+    }),
+  ]);
+  return {
+    pharmacyFcfa: (pharmacyOpen._sum.netFcfa ?? 0) + (pharmacyCounted._sum.physicalCashFcfa ?? 0),
+    receptionFcfa: receptionCounted._sum.physicalCashFcfa ?? 0,
+  };
+}
+
 /** Fige la somme comptée d'une clôture pharmacie. */
 export async function validatePharmacyClosure(params: {
   id: string;
@@ -282,6 +308,66 @@ export async function disburseFromDayClosure(params: {
     });
 
     return { settlementId, disbursedFcfa: disbursementFcfa };
+  });
+}
+
+/**
+ * Corrige un montant réel déjà saisi, autant de fois que nécessaire. L'heure de la première
+ * saisie ne bouge pas : elle sépare les dépenses déjà comptées de celles faites ensuite.
+ */
+export async function correctClosureCash(params: {
+  id: string;
+  source: "reception" | "pharmacie";
+  gestionnaireId: string;
+  /** Montant affiché au gestionnaire : refus s'il a été corrigé entre-temps. */
+  currentCashFcfa: number;
+  physicalCashFcfa: number;
+}) {
+  const { id, currentCashFcfa, physicalCashFcfa } = params;
+  const where = { id, validatedAt: { not: null }, physicalCashFcfa: currentCashFcfa };
+  const data = { physicalCashFcfa, validatedById: params.gestionnaireId };
+
+  return prisma.$transaction(async (tx) => {
+    let settlementId: string | null = null;
+    if (params.source === "pharmacie") {
+      const updated = await tx.pharmacyDayClosure.updateMany({ where, data });
+      if (updated.count === 0) throw new Error("AMOUNT_CHANGED");
+    } else {
+      const updated = await tx.receptionDayClosure.updateMany({ where, data });
+      if (updated.count === 0) throw new Error("AMOUNT_CHANGED");
+      const closure = await tx.receptionDayClosure.findUniqueOrThrow({
+        where: { id },
+        include: { settlement: true },
+      });
+      if (closure.settlement) {
+        settlementId = closure.settlement.id;
+        const disbursementFcfa =
+          closure.settlement.disbursementFcfa + physicalCashFcfa - currentCashFcfa;
+        await tx.receptionCashSettlement.update({
+          where: { id: settlementId },
+          data: {
+            accountantId: params.gestionnaireId,
+            physicalCashFcfa:
+              closure.settlement.physicalCashFcfa + physicalCashFcfa - currentCashFcfa,
+            disbursementFcfa,
+            varianceFcfa: disbursementFcfa - closure.settlement.systemTotalFcfa,
+            isCoherent:
+              closure.expensesFcfa === 0 &&
+              disbursementFcfa === closure.settlement.systemTotalFcfa,
+          },
+        });
+      }
+    }
+    await tx.auditLog.create({
+      data: {
+        userId: params.gestionnaireId,
+        action: "DAY_CLOSURE_CASH_CORRECTED",
+        entity: params.source === "pharmacie" ? "PharmacyDayClosure" : "ReceptionDayClosure",
+        entityId: id,
+        metadata: { previousCashFcfa: currentCashFcfa, physicalCashFcfa },
+      },
+    });
+    return { settlementId: settlementId ?? id };
   });
 }
 

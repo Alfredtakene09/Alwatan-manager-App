@@ -53,7 +53,7 @@ const display = computed(() => props.detail ?? props.row)
   <UiFormModal
     v-if="open && display"
     title-id="gestionnaire-disburse-history-modal"
-    :title="'Détail du décaissement'"
+    :title="'Détail du versement'"
     :subtitle="dateTimeText(display.settledAt)"
     :icon="History"
     size="wide"

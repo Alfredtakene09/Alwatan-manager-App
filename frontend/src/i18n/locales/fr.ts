@@ -382,6 +382,52 @@ export default {
     '{n} clôture(s)': '{n} clôture(s)',
     'Déjà validée': 'Déjà validée',
     'Ancienne — dans le solde': 'Ancienne — dans le solde',
+    'Dans le solde':
+      'Dans le solde',
+    'Montant réel saisi':
+      'Montant réel saisi',
+    'Clôture de journée — entre directement dans le solde':
+      'Clôture de journée — entre directement dans le solde',
+    'Corrige chaque versement avec le montant réel':
+      'Corrige chaque versement avec le montant réel',
+    'Versement corrigé':
+      'Versement corrigé',
+    'Montant réel de {amount} compté dans le solde — {name}':
+      'Montant réel de {amount} compté dans le solde — {name}',
+    'Impossible de modifier le versement.':
+      'Impossible de modifier le versement.',
+    'Chaque clôture entre directement dans le solde : corrigez seulement le montant réel':
+      'Chaque clôture entre directement dans le solde : corrigez seulement le montant réel',
+    'Recettes de la réception et clôtures de la pharmacie':
+      'Recettes de la réception et clôtures de la pharmacie',
+    'Versements à contrôler':
+      'Versements à contrôler',
+    'À contrôler':
+      'À contrôler',
+    'Déjà comptés dans le solde':
+      'Déjà comptés dans le solde',
+    'Aucun versement à contrôler':
+      'Aucun versement à contrôler',
+    'Versements corrigés':
+      'Versements corrigés',
+    'Aucun montant réel saisi':
+      'Aucun montant réel saisi',
+    'Réception et pharmacie — déjà dans le solde':
+      'Réception et pharmacie — déjà dans le solde',
+    'Historique des versements corrigés':
+      'Historique des versements corrigés',
+    'Montants réels saisis par le gestionnaire':
+      'Montants réels saisis par le gestionnaire',
+    'Modifier le versement':
+      'Modifier le versement',
+    'Ce montant remplace la somme attendue dans le solde. Vous pourrez encore le corriger.':
+      'Ce montant remplace la somme attendue dans le solde. Vous pourrez encore le corriger.',
+    'Enregistrer le montant réel':
+      'Enregistrer le montant réel',
+    'Détail du versement':
+      'Détail du versement',
+    'Solde de la caisse réception': 'Solde de la caisse réception',
+    'Recettes non décaissées, anciennes clôtures pharmacie comprises': 'Recettes non décaissées, anciennes clôtures pharmacie comprises',
     'Historique des décaissements': 'Historique des décaissements',
     'Créés auto à la validation — réceptionniste + gestionnaire':
       'Créés auto à la validation — réceptionniste + gestionnaire',

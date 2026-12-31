@@ -37,6 +37,8 @@ const ids: Record<string, string> = {};
 before(async () => {
   testUrl = await resetTestDatabase();
   process.env.ALWATAN_TEST_DATABASE_URL = testUrl;
+  // Les clôtures du jour doivent être à valider, quelle que soit la date de mise en route.
+  process.env.ALWATAN_TEST_CASH_VALIDATION_START = "2026-12-29";
   fx = await insertFixtures();
   db = (await import("../../src/lib/db.js")).prisma;
   await startTestServer(testUrl);
@@ -671,6 +673,9 @@ describe("Caisse — clôtures et décaissement", () => {
     return res.data.closures.find((row: any) => row.id === id);
   };
 
+  const soldeCaisse = async () =>
+    (await api.gest.get("/gestionnaire/day-closures")).data.receptionCashFcfa as number;
+
   it("compte l'argent reçu après la clôture et fige la somme saisie", async () => {
     const closed = await api.recep.post("/cash-desk/day-closure", {});
     assert.equal(closed.status, 201, JSON.stringify(closed.data));
@@ -696,10 +701,42 @@ describe("Caisse — clôtures et décaissement", () => {
     assert.equal((await api.gest.post(url, { ...body, physicalCashFcfa: undefined })).status, 400);
     assert.equal((await api.gest.post(url, { ...body, expectedCashFcfa: 1 })).status, 409);
 
+    const soldeAvant = await soldeCaisse();
     // Double clic : une validation passe, l'autre est refusée.
     const results = await Promise.all([api.gest.post(url, body), api.gest.post(url, body)]);
     assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
     assert.equal((await api.gest.post(url, { ...body, physicalCashFcfa: 1 })).status, 409);
+
+    // Le versement reste dans le solde : seul l'écart (+500) le change.
+    assert.equal(await soldeCaisse(), soldeAvant + 500);
+    // Une dépense du même jour saisie ensuite sort du solde.
+    const lateExpense = await db.clinicExpense.create({
+      data: {
+        businessDate: new Date(`${today}T00:00:00.000Z`),
+        amountFcfa: 300,
+        label: "Dépense tardive",
+        paidById: fx.users.reception.id,
+        recordedById: fx.users.reception.id,
+      },
+    });
+    const lateInvoice = await db.invoice.create({
+      data: {
+        invoiceNumber: "TARDIVE-1",
+        patientId: late.data.patient.id,
+        type: "CONSULTATION",
+        status: "PAID",
+        amountFcfa: 1_000,
+        paidAmountFcfa: 1_000,
+        issuedById: fx.users.reception.id,
+        paidAt: new Date(),
+      },
+    });
+    assert.equal(await soldeCaisse(), soldeAvant + 500 + 1_000 - 300);
+    const { runWithAppDataDeleteUnlock } = await import("../../src/lib/db-delete-guard.js");
+    await runWithAppDataDeleteUnlock("script", async () => {
+      await db.clinicExpense.deleteMany({ where: { id: lateExpense.id } });
+      await db.invoice.deleteMany({ where: { id: lateInvoice.id } });
+    });
 
     const saved = await db.receptionDayClosure.findUniqueOrThrow({ where: { id } });
     assert.equal(saved.physicalCashFcfa, body.physicalCashFcfa);
@@ -709,6 +746,28 @@ describe("Caisse — clôtures et décaissement", () => {
     });
     assert.equal(settlement.disbursementFcfa, body.physicalCashFcfa);
     assert.equal((await api.gest.get(`/gestionnaire/cash/history/${settlement.id}`)).status, 200);
+
+    // Le montant réel se corrige plusieurs fois ; une page périmée est refusée.
+    const attendu = body.expectedCashFcfa;
+    const fix = (currentCashFcfa: number, physicalCashFcfa: number) =>
+      api.gest.post(url, { ...body, currentCashFcfa, physicalCashFcfa });
+    assert.equal((await fix(attendu + 500, attendu - 200)).status, 200);
+    assert.equal((await fix(attendu + 500, 1)).status, 409);
+    assert.equal(await soldeCaisse(), soldeAvant - 200);
+    assert.equal((await fix(attendu - 200, attendu + 100)).status, 200);
+    assert.equal(await soldeCaisse(), soldeAvant + 100);
+    const corrected = await db.receptionCashSettlement.findUniqueOrThrow({
+      where: { id: settlement.id },
+    });
+    assert.equal(corrected.disbursementFcfa, attendu + 100);
+    assert.equal(corrected.varianceFcfa, corrected.disbursementFcfa - corrected.systemTotalFcfa);
+    const after2 = await db.receptionDayClosure.findUniqueOrThrow({ where: { id } });
+    assert.deepEqual(after2.validatedAt, saved.validatedAt);
+    const traces = await db.auditLog.count({
+      where: { entityId: id, action: "DAY_CLOSURE_CASH_CORRECTED" },
+    });
+    assert.equal(traces, 2);
+    assert.equal((await api.recep.post(url, { ...body, currentCashFcfa: 1 })).status, 403);
   });
 
   it("laisse les anciennes journées dans le solde sans les faire valider", async () => {
@@ -770,10 +829,12 @@ describe("Caisse — clôtures et décaissement", () => {
         recordedById: cashier.id,
       },
     });
-    assert.equal(await receptionCash(), cashBefore - 700);
+    // La clôture pharmacie (9 000) entre dans le solde, la dépense (700) en sort.
+    assert.equal(await receptionCash(), cashBefore + 9_000 - 700);
 
     const all = (await api.gest.get("/gestionnaire/day-closures")).data;
     assert.equal(all.pendingCount, pendingBefore);
+    assert.equal(all.receptionCashFcfa, await receptionCash());
     for (const id of [old.id, oldPharmacy.id]) {
       assert.equal(all.closures.find((row: any) => row.id === id).status, "archived");
       assert.equal(await openClosure(id), undefined);
@@ -821,6 +882,7 @@ describe("Caisse — clôtures et décaissement", () => {
   });
 
   it("valide aussi la clôture de la pharmacie, ventes tardives comprises", async () => {
+    const soldeSansPharmacie = await soldeCaisse();
     assert.equal((await api.pharma.post("/pharmacie/day-closure")).status, 201);
     const row = await db.pharmacyDayClosure.findFirstOrThrow({
       where: { pharmacistId: fx.users.pharmacist.id },
@@ -833,6 +895,8 @@ describe("Caisse — clôtures et décaissement", () => {
     const open = await openClosure(row.id);
     assert.equal(open.source, "pharmacie");
     assert.equal(open.expectedCashFcfa, row.netFcfa + sale.data.total);
+    // La clôture entre dans le solde sans validation.
+    assert.equal(await soldeCaisse(), soldeSansPharmacie + open.expectedCashFcfa);
 
     const url = `/gestionnaire/day-closures/${row.id}/validate`;
     const body = {
@@ -843,12 +907,22 @@ describe("Caisse — clôtures et décaissement", () => {
     const results = await Promise.all([api.gest.post(url, body), api.gest.post(url, body)]);
     assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
 
+    assert.equal(await soldeCaisse(), soldeSansPharmacie + body.physicalCashFcfa);
+
     const history = await api.gest.get(`/gestionnaire/cash/history?from=${today}&to=${today}`);
     assert.equal(
       history.data.rows.find((r: any) => r.id === row.id)?.amountFcfa,
       body.physicalCashFcfa,
     );
     assert.equal((await api.gest.get(`/gestionnaire/cash/history/${row.id}`)).status, 200);
+
+    const corrected = await api.gest.post(url, {
+      ...body,
+      currentCashFcfa: body.physicalCashFcfa,
+      physicalCashFcfa: body.expectedCashFcfa,
+    });
+    assert.equal(corrected.status, 200, JSON.stringify(corrected.data));
+    assert.equal(await soldeCaisse(), soldeSansPharmacie + body.expectedCashFcfa);
   });
 });
 

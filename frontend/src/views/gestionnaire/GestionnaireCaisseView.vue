@@ -10,7 +10,7 @@ import {
   Eye,
   FileCheck,
   Users,
-  CheckCircle2,
+  Pencil,
 } from '@lucide/vue'
 import api from '@/api/client'
 import { formatFcfa } from '@/lib/roles'
@@ -55,8 +55,8 @@ type DayClosureRow = {
 }
 
 const CLOSURE_STATUS_LABELS = {
-  pending: 'En attente',
-  validated: 'Validée',
+  pending: 'Dans le solde',
+  validated: 'Montant réel saisi',
   archived: 'Ancienne — dans le solde',
 } as const
 
@@ -70,13 +70,13 @@ const WORKFLOW_STEPS = [
   {
     step: '1',
     title: 'Réception et pharmacie',
-    text: 'Clôture de journée — recettes du jour',
+    text: 'Clôture de journée — entre directement dans le solde',
     icon: FileCheck,
   },
   {
     step: '2',
     title: 'Gestionnaire',
-    text: 'Compte la caisse, saisit la somme et valide',
+    text: 'Corrige chaque versement avec le montant réel',
     icon: UserCheck,
   },
 ] as const
@@ -101,6 +101,7 @@ const dayClosureFrom = ref('')
 const dayClosureTo = ref('')
 const dayClosureStatus = ref<'all' | 'pending' | 'validated'>('pending')
 const dayClosurePendingCount = ref(0)
+const receptionCashFcfa = ref<number | null>(null)
 const closureToValidate = ref<DayClosureRow | null>(null)
 const validatingClosure = ref(false)
 
@@ -132,10 +133,12 @@ async function loadDayClosures() {
       closures: DayClosureRow[]
       cashiers: DayClosureCashier[]
       pendingCount: number
+      receptionCashFcfa?: number
     }>(`/gestionnaire/day-closures?${params.toString()}`)
     dayClosures.value = data.closures ?? []
     dayClosureCashiers.value = data.cashiers ?? []
     dayClosurePendingCount.value = data.pendingCount ?? 0
+    receptionCashFcfa.value = data.receptionCashFcfa ?? null
   } finally {
     dayClosureLoading.value = false
   }
@@ -160,20 +163,21 @@ async function validateDayClosure(physicalCashFcfa: number) {
   try {
     await api.post(`/gestionnaire/day-closures/${row.id}/validate`, {
       source: row.source,
-      expectedCashFcfa: row.expectedCashFcfa,
+      expectedCashFcfa: row.expectedCashFcfa ?? 0,
       physicalCashFcfa,
+      currentCashFcfa: row.physicalCashFcfa,
     })
     closureToValidate.value = null
     await showSuccessModal(
-      'Clôture validée',
-      translateTemplate('Décaissement automatique de {amount} enregistré — {name}', {
+      'Versement corrigé',
+      translateTemplate('Montant réel de {amount} compté dans le solde — {name}', {
         amount: formatFcfa(physicalCashFcfa),
         name: row.cashierName,
       }),
     )
   } catch (error) {
     closureToValidate.value = null
-    await showApiErrorModal(error, 'Impossible de valider la clôture.')
+    await showApiErrorModal(error, 'Impossible de modifier le versement.')
   } finally {
     validatingClosure.value = false
   }
@@ -261,7 +265,7 @@ function exportDayClosuresWord() {
 function exportHistoryPdf() {
   if (!historyRows.value.length) return
   exportTablePdf(
-    uiText('Historique des décaissements'),
+    uiText('Historique des versements corrigés'),
     localizedExportColumns(historyExportColumns),
     historyRows.value,
   )
@@ -270,7 +274,7 @@ function exportHistoryPdf() {
 function exportHistoryExcel() {
   if (!historyRows.value.length) return
   exportTableExcel(
-    uiText('Historique des décaissements'),
+    uiText('Historique des versements corrigés'),
     localizedExportColumns(historyExportColumns),
     historyRows.value,
   )
@@ -279,7 +283,7 @@ function exportHistoryExcel() {
 function exportHistoryWord() {
   if (!historyRows.value.length) return
   void exportTableWord(
-    uiText('Historique des décaissements'),
+    uiText('Historique des versements corrigés'),
     localizedExportColumns(historyExportColumns),
     historyRows.value,
   )
@@ -318,7 +322,7 @@ onMounted(refreshAll)
   <div class="admin-page caisse-page">
     <UiPageHeader
       title="Caisse & décaissement"
-      subtitle="Saisissez la somme réellement encaissée pour chaque clôture : elle est figée à la validation"
+      subtitle="Chaque clôture entre directement dans le solde : corrigez seulement le montant réel"
       :icon="Wallet"
     >
       <template #actions>
@@ -364,14 +368,27 @@ onMounted(refreshAll)
 
     <template v-else>
       <section class="caisse-summary" :aria-label="uiText('Résumé')">
+        <article class="summary-card summary-card--balance">
+          <div class="summary-card__top">
+            <span class="summary-card__label">{{ uiText('Solde de la caisse réception') }}</span>
+            <Wallet :size="16" class="summary-card__icon" />
+          </div>
+          <p class="summary-card__value summary-card__value--money">
+            {{ amountOrDash(receptionCashFcfa) }}
+          </p>
+          <p class="summary-card__hint">
+            {{ uiText('Recettes de la réception et clôtures de la pharmacie') }}
+          </p>
+        </article>
+
         <article class="summary-card summary-card--pending">
           <div class="summary-card__top">
-            <span class="summary-card__label">{{ uiText('Clôtures à valider') }}</span>
+            <span class="summary-card__label">{{ uiText('Versements à contrôler') }}</span>
             <span
               class="summary-card__badge"
               :class="dayClosurePendingCount > 0 ? 'summary-card__badge--info' : 'summary-card__badge--ok'"
             >
-              {{ uiText(dayClosurePendingCount > 0 ? 'À faire' : 'À jour') }}
+              {{ uiText(dayClosurePendingCount > 0 ? 'À contrôler' : 'À jour') }}
             </span>
           </div>
           <p class="summary-card__value">{{ dayClosurePendingCount }}</p>
@@ -379,8 +396,8 @@ onMounted(refreshAll)
             {{
               uiText(
                 dayClosurePendingCount > 0
-                  ? 'Validation = décaissement automatique'
-                  : 'Aucune clôture en attente',
+                  ? 'Déjà comptés dans le solde'
+                  : 'Aucun versement à contrôler',
               )
             }}
           </p>
@@ -397,7 +414,7 @@ onMounted(refreshAll)
 
         <article class="summary-card summary-card--history">
           <div class="summary-card__top">
-            <span class="summary-card__label">{{ uiText('Décaissements') }}</span>
+            <span class="summary-card__label">{{ uiText('Versements corrigés') }}</span>
             <Banknote :size="16" class="summary-card__icon" />
           </div>
           <p class="summary-card__value summary-card__value--money">
@@ -426,7 +443,7 @@ onMounted(refreshAll)
             <History :size="16" class="summary-card__icon" />
           </div>
           <p class="summary-card__value summary-card__value--muted">—</p>
-          <p class="summary-card__hint">{{ uiText('Validez une clôture pour créer le premier décaissement') }}</p>
+          <p class="summary-card__hint">{{ uiText('Aucun montant réel saisi') }}</p>
         </article>
       </section>
 
@@ -435,7 +452,7 @@ onMounted(refreshAll)
         <UiCard
           class="caisse-history caisse-board"
           title="Clôtures de journée"
-          description="Réception et pharmacie — comptez la caisse, puis validez"
+          description="Réception et pharmacie — déjà dans le solde"
           :icon="FileCheck"
           icon-variant="green"
         >
@@ -446,8 +463,8 @@ onMounted(refreshAll)
                 <option v-for="r in dayClosureCashiers" :key="r.id" :value="r.id">{{ r.name }}</option>
               </UiSelect>
               <UiSelect v-model="dayClosureStatus" label="Statut" class="caisse-history__field">
-                <option value="pending">{{ uiText('En attente') }}</option>
-                <option value="validated">{{ uiText('Validées') }}</option>
+                <option value="pending">{{ uiText('À contrôler') }}</option>
+                <option value="validated">{{ uiText('Montant réel saisi') }}</option>
                 <option value="all">{{ uiText('Toutes') }}</option>
               </UiSelect>
               <UiInput v-model="dayClosureFrom" label="Du" type="date" class="caisse-history__field" />
@@ -514,18 +531,15 @@ onMounted(refreshAll)
                     </span>
                   </td>
                   <td class="col-actions actions">
-                    <GestionnaireRowActionGroup v-if="row.status === 'pending'">
+                    <GestionnaireRowActionGroup v-if="row.status !== 'archived'">
                       <GestionnaireRowAction
-                        :icon="CheckCircle2"
-                        label="Valider"
+                        :icon="Pencil"
+                        label="Modifier"
                         variant="success"
                         show-label
                         @click="closureToValidate = row"
                       />
                     </GestionnaireRowActionGroup>
-                    <span v-else-if="row.status === 'validated'" class="validated-check" :title="uiText('Déjà validée')">
-                      <CheckCircle2 :size="16" />
-                    </span>
                   </td>
                 </tr>
               </tbody>
@@ -546,8 +560,8 @@ onMounted(refreshAll)
 
         <UiCard
           class="caisse-history caisse-board"
-          title="Historique des décaissements"
-          description="Créés automatiquement à la validation"
+          title="Historique des versements corrigés"
+          description="Montants réels saisis par le gestionnaire"
           :icon="History"
           icon-variant="amber"
         >
@@ -570,7 +584,7 @@ onMounted(refreshAll)
           <div v-if="historyLoading" class="caisse-state caisse-state--compact">{{ uiText('Chargement…') }}</div>
           <div v-else-if="!historyRows.length" class="caisse-state caisse-state--empty">
             <History :size="28" />
-            <p>{{ uiText('Aucun décaissement — validez une clôture') }}</p>
+            <p>{{ uiText('Aucun montant réel saisi') }}</p>
           </div>
           <div v-else class="caisse-history__table-wrap">
             <table class="caisse-history__table">
@@ -637,6 +651,7 @@ onMounted(refreshAll)
       :cashier-name="closureToValidate?.cashierName ?? ''"
       :business-date="closureToValidate?.businessDate ?? ''"
       :expected-cash-fcfa="closureToValidate?.expectedCashFcfa ?? 0"
+      :current-cash-fcfa="closureToValidate?.physicalCashFcfa ?? null"
       :saving="validatingClosure"
       @close="closureToValidate = null"
       @confirm="validateDayClosure"
@@ -768,6 +783,17 @@ onMounted(refreshAll)
   background: #fff;
   box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
   min-height: 7.5rem;
+}
+
+.summary-card--balance {
+  grid-column: 1 / -1;
+  min-height: 0;
+  border-color: rgba(21, 128, 61, 0.3);
+  background: linear-gradient(160deg, #dcfce7, #fff);
+}
+
+.summary-card--balance .summary-card__value {
+  font-size: 1.75rem;
 }
 
 .summary-card--pending {
@@ -1009,11 +1035,6 @@ onMounted(refreshAll)
 .status-pill--ok {
   background: rgba(22, 163, 74, 0.12);
   color: #15803d;
-}
-
-.validated-check {
-  display: inline-flex;
-  color: #16a34a;
 }
 
 @media (min-width: 900px) {

@@ -374,6 +374,52 @@ export default {
     '{n} clôture(s)': '{n} إغلاق',
     'Déjà validée': 'مؤكَّدة مسبقاً',
     'Ancienne — dans le solde': 'قديمة — ضمن الرصيد',
+    'Dans le solde':
+      'ضمن الرصيد',
+    'Montant réel saisi':
+      'تم إدخال المبلغ الفعلي',
+    'Clôture de journée — entre directement dans le solde':
+      'إغلاق اليوم — يدخل مباشرة في الرصيد',
+    'Corrige chaque versement avec le montant réel':
+      'يصحّح كل دفعة بالمبلغ الفعلي',
+    'Versement corrigé':
+      'تم تصحيح الدفعة',
+    'Montant réel de {amount} compté dans le solde — {name}':
+      'المبلغ الفعلي {amount} محسوب في الرصيد — {name}',
+    'Impossible de modifier le versement.':
+      'تعذّر تعديل الدفعة.',
+    'Chaque clôture entre directement dans le solde : corrigez seulement le montant réel':
+      'كل إغلاق يدخل مباشرة في الرصيد: صحّح المبلغ الفعلي فقط',
+    'Recettes de la réception et clôtures de la pharmacie':
+      'إيرادات الاستقبال وإغلاقات الصيدلية',
+    'Versements à contrôler':
+      'دفعات للمراجعة',
+    'À contrôler':
+      'للمراجعة',
+    'Déjà comptés dans le solde':
+      'محسوبة مسبقاً في الرصيد',
+    'Aucun versement à contrôler':
+      'لا دفعات للمراجعة',
+    'Versements corrigés':
+      'الدفعات المصحّحة',
+    'Aucun montant réel saisi':
+      'لم يُدخل أي مبلغ فعلي',
+    'Réception et pharmacie — déjà dans le solde':
+      'الاستقبال والصيدلية — ضمن الرصيد مسبقاً',
+    'Historique des versements corrigés':
+      'سجل الدفعات المصحّحة',
+    'Montants réels saisis par le gestionnaire':
+      'المبالغ الفعلية التي أدخلها المدير',
+    'Modifier le versement':
+      'تعديل الدفعة',
+    'Ce montant remplace la somme attendue dans le solde. Vous pourrez encore le corriger.':
+      'يحلّ هذا المبلغ محل المبلغ المتوقع في الرصيد. يمكنك تصحيحه لاحقاً.',
+    'Enregistrer le montant réel':
+      'حفظ المبلغ الفعلي',
+    'Détail du versement':
+      'تفاصيل الدفعة',
+    'Solde de la caisse réception': 'رصيد صندوق الاستقبال',
+    'Recettes non décaissées, anciennes clôtures pharmacie comprises': 'الإيرادات غير المدفوعة، بما فيها إغلاقات الصيدلية القديمة',
     'Historique des décaissements': 'سجل المدفوعات',
     'Créés auto à la validation — réceptionniste + gestionnaire':
       'تُنشأ تلقائياً عند التأكيد — موظف الاستقبال + المدير',

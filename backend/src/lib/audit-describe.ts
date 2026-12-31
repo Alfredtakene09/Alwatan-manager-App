@@ -201,6 +201,8 @@ const BUSINESS_ACTION_LABELS: Record<string, string> = {
   "CLOSE PharmacyDayClosure": "Clôture de la journée de la pharmacie",
   "PHARMACY_DAY_CLOSURE_VALIDATED PharmacyDayClosure": "Validation de la clôture de la pharmacie",
   "RECEPTION_DAY_CLOSURE_VALIDATED ReceptionDayClosure": "Validation de la clôture de la réception",
+  "DAY_CLOSURE_CASH_CORRECTED PharmacyDayClosure": "Correction du montant réel d'un versement de la pharmacie",
+  "DAY_CLOSURE_CASH_CORRECTED ReceptionDayClosure": "Correction du montant réel d'un versement de la réception",
   "EXAM_RECLAMATION_REFUNDED ExamReclamation": "Remboursement d'une réclamation d'examen",
 };
 

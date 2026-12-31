@@ -15,6 +15,8 @@ const props = defineProps<{
   cashierName: string
   businessDate: string
   expectedCashFcfa: number
+  /** Montant réel déjà saisi, repris dans le champ pour le corriger. */
+  currentCashFcfa?: number | null
   saving?: boolean
 }>()
 
@@ -29,7 +31,7 @@ const amount = ref('')
 watch(
   () => props.open,
   (isOpen) => {
-    if (isOpen) amount.value = ''
+    if (isOpen) amount.value = props.currentCashFcfa == null ? '' : String(props.currentCashFcfa)
   },
 )
 
@@ -52,7 +54,7 @@ function submit() {
   <UiFormModal
     v-if="open"
     title-id="gestionnaire-disburse-modal"
-    title="Valider la clôture"
+    title="Modifier le versement"
     :subtitle="`${cashierName} — ${businessDate}`"
     :icon="Wallet"
     @close="emit('close')"
@@ -77,12 +79,12 @@ function submit() {
         <strong>{{ gap > 0 ? '+' : '' }}{{ formatFcfa(gap) }}</strong>
       </div>
     </div>
-    <UiAlert type="warning" :message="uiText('Une fois validée, cette somme ne peut plus être modifiée.')" />
+    <UiAlert type="info" :message="uiText('Ce montant remplace la somme attendue dans le solde. Vous pourrez encore le corriger.')" />
 
     <template #footer>
       <UiButton variant="ghost" @click="emit('close')">Annuler</UiButton>
       <UiButton variant="primary" :icon="Save" :disabled="counted == null" :loading="saving" @click="submit">
-        {{ uiText('Valider et décaisser') }}
+        {{ uiText('Enregistrer le montant réel') }}
       </UiButton>
     </template>
   </UiFormModal>

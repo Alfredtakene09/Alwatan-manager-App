@@ -374,6 +374,52 @@ export default {
     '{n} clôture(s)': '{n} closing(s)',
     'Déjà validée': 'Already validated',
     'Ancienne — dans le solde': 'Old — kept in balance',
+    'Dans le solde':
+      'In the balance',
+    'Montant réel saisi':
+      'Actual amount entered',
+    'Clôture de journée — entre directement dans le solde':
+      'Day closing — goes straight into the balance',
+    'Corrige chaque versement avec le montant réel':
+      'Corrects each payment with the actual amount',
+    'Versement corrigé':
+      'Payment corrected',
+    'Montant réel de {amount} compté dans le solde — {name}':
+      'Actual amount of {amount} counted in the balance — {name}',
+    'Impossible de modifier le versement.':
+      'Unable to change the payment.',
+    'Chaque clôture entre directement dans le solde : corrigez seulement le montant réel':
+      'Each closing goes straight into the balance: only correct the actual amount',
+    'Recettes de la réception et clôtures de la pharmacie':
+      'Reception receipts and pharmacy closings',
+    'Versements à contrôler':
+      'Payments to check',
+    'À contrôler':
+      'To check',
+    'Déjà comptés dans le solde':
+      'Already counted in the balance',
+    'Aucun versement à contrôler':
+      'No payment to check',
+    'Versements corrigés':
+      'Corrected payments',
+    'Aucun montant réel saisi':
+      'No actual amount entered',
+    'Réception et pharmacie — déjà dans le solde':
+      'Reception and pharmacy — already in the balance',
+    'Historique des versements corrigés':
+      'Corrected payment history',
+    'Montants réels saisis par le gestionnaire':
+      'Actual amounts entered by the manager',
+    'Modifier le versement':
+      'Edit payment',
+    'Ce montant remplace la somme attendue dans le solde. Vous pourrez encore le corriger.':
+      'This amount replaces the expected amount in the balance. You can still correct it later.',
+    'Enregistrer le montant réel':
+      'Save actual amount',
+    'Détail du versement':
+      'Payment details',
+    'Solde de la caisse réception': 'Reception cash balance',
+    'Recettes non décaissées, anciennes clôtures pharmacie comprises': 'Receipts not yet disbursed, including old pharmacy closings',
     'Historique des décaissements': 'Disbursement history',
     'Créés auto à la validation — réceptionniste + gestionnaire':
       'Created automatically on validation — receptionist + manager',
